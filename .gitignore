@@ -1,0 +1,24 @@
+*.iml
+.gradle
+/local.properties
+/.idea/caches
+/.idea/libraries
+/.idea/modules.xml
+/.idea/workspace.xml
+/.idea/navEditor.xml
+/.idea/assetWizardSettings.xml
+/.idea/deploymentTargetSelector.xml
+.DS_Store
+/build
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+*.apk
+*.aab
+
+# Modelos ONNX y vocabulario Whisper descargados localmente (~360 MB)
+# Consulta docs/models-setup.md para descargarlos y ubicarlos en app/src/main/assets/
+app/src/main/assets/*.onnx
+app/src/main/assets/stt/*.onnx
+app/src/main/assets/stt/tokens.txt
