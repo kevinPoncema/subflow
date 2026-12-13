@@ -1,16 +1,16 @@
 # Arquitectura de SubFlow
 
-SubFlow está estructurada siguiendo **principios SOLID**, el **patrón Orquestador** y **cero valores quemados** (*hardcoded*), separando estrictamente el ciclo de vida de Android de la lógica de procesamiento de audio, inferencia ONNX, traducción y salida.
+SubFlow está estructurada siguiendo **principios SOLID**, el **patrón Orquestador** y **cero valores quemados** (*hardcoded*), separando estrictamente el ciclo de vida de Android del pipeline asíncrono de captura, segmentación, transcripción, traducción y salida.
 
 ---
 
 ## 1. Visión general de capas
 
 1. **Capa de configuración (`com.example.subflow.config`):**
-   - `PipelineConfig`: fuente única de verdad para rutas de `assets`, frecuencias de muestreo, ventanas de VAD, límites de segmentación, hilos de inferencia, constantes de notificación, claves de `SharedPreferences` y acciones/extras de `Intent`.
-   - `SupportedSourceLanguage`: enum que mapea cada idioma entre su código de ML Kit (`mlKitCode`), su código de Whisper (`whisperCode`) y su nombre de presentación (`displayName`).
-   - `OutputMode`: enum que modela explícitamente `SUBTITLES_ONLY`, `VOICE_DUBBING_ONLY` y `SUBTITLES_AND_VOICE`.
-   - `TranslationPreferencesRepository`: persistencia compartida mediante `SharedPreferences` entre `MainActivity`, `TranslationTileService`, `PermissionBridgeActivity` y `TranslationForegroundService`.
+   - `PipelineConfig`: fuente única de verdad para rutas de `assets`, frecuencia de muestreo (`16 kHz`), ventanas de VAD (`512` muestras), pausas (`250 ms`), ventana máxima (`2500 ms`), hilos de inferencia (`4`), capacidad de cola (`2`), constantes de TTS, dimensiones del overlay, notificaciones, claves de `SharedPreferences` y acciones/extras de `Intent`.
+   - `SupportedLanguage`: enum unificado para origen y destino que encapsula `mlKitCode`, `whisperCode`, `ttsLocaleTag`, `ttsFallbackLocaleTag`, `displayName` y `shortName`.
+   - `OutputMode`: enum explícito con `SUBTITLES_ONLY`, `VOICE_DUBBING_ONLY` y `SUBTITLES_AND_VOICE`.
+   - `TranslationPreferencesRepository`: persistencia compartida mediante `SharedPreferences` del par `sourceLanguage` / `targetLanguage` y `outputMode` entre `MainActivity`, `TranslationTileService`, `PermissionBridgeActivity` y `TranslationForegroundService`.
 
 2. **Capa de pipeline (`com.example.subflow.pipeline`):**
    - `PipelineContracts.kt`: define las 5 interfaces de inversión de dependencias (DIP):
@@ -19,39 +19,43 @@ SubFlow está estructurada siguiendo **principios SOLID**, el **patrón Orquesta
      - `SpeechTranscriber`
      - `TextTranslator`
      - `OutputDispatcher`
-   - `TranslationPipelineOrchestrator`: orquestador central desacoplado de las implementaciones concretas.
-   - Implementaciones de responsabilidad única (SRP): `InternalAudioCapturer`, `VoiceActivitySegmenter`, `WhisperSpeechTranscriber`, `OfflineSpanishTranslator`, `TranslationOutputDispatcher`, `SpanishVoiceSpeaker` y `ForegroundNotificationHelper`.
+   - `TranslationPipelineOrchestrator`: orquestador central desacoplado con arquitectura **productor-consumidor asíncrona** para minimizar la latencia.
+   - Implementaciones SRP: `InternalAudioCapturer`, `VoiceActivitySegmenter`, `WhisperSpeechTranscriber`, `OfflineTextTranslator`, `TranslationOutputDispatcher`, `VoiceSpeaker` y `ForegroundNotificationHelper`.
 
 3. **Capa de componentes Android (`com.example.subflow`):**
-   - `TranslationForegroundService`: únicamente gestiona el ciclo de vida del servicio en primer plano (`FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION`), valida assets y construye/delega en `TranslationPipelineOrchestrator`.
+   - `TranslationForegroundService`: gestiona únicamente el ciclo de vida del servicio (`FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION`), la validación defensiva de modelos, la carga asíncrona en `Dispatchers.IO` y la delegación en `TranslationPipelineOrchestrator`.
    - `TranslationTileService`: controla el mosaico de Ajustes Rápidos sincronizado mediante `TranslationState`.
-   - `PermissionBridgeActivity`: actividad translúcida (`@android:style/Theme.Translucent.NoTitleBar`) sin animaciones que solicita el consentimiento de `MediaProjection` y arranca el servicio.
-   - `SubtitleOverlayManager`: gestiona la ventana flotante arrastrable en `WindowManager`.
+   - `PermissionBridgeActivity`: actividad translúcida (`@android:style/Theme.Translucent.NoTitleBar`) sin animaciones que solicita `MediaProjection` y lanza el servicio con el par de idiomas y modo de salida activos.
+   - `SubtitleOverlayManager`: ventana flotante arrastrable verticalmente en `WindowManager`.
 
 4. **Capa de presentación (`com.example.subflow.ui`):**
-   - `SubFlowTheme`, `SubFlowUiState` y `SubFlowScreen` en Jetpack Compose Material 3 con flujo de datos unidireccional desde `MainActivity`.
+   - `SubFlowTheme`, `SubFlowUiState` y `SubFlowScreen` en Jetpack Compose Material 3 con selector bidireccional **Origen ↔ Destino**, flujo de datos unidireccional y previews claro/oscuro.
 
 ---
 
-## 2. Flujo de datos del pipeline
+## 2. Pipeline productor-consumidor de baja latencia
 
 ```mermaid
 flowchart LR
-    A["Audio interno del sistema\n(USAGE_MEDIA / USAGE_GAME)"] --> B["InternalAudioCapturer\n(16kHz MONO PCM16 -> FloatArray)"]
-    B --> C["VoiceActivitySegmenter\n(Silero VAD: pausa 350ms o máx 4s)"]
-    C -->|"Segmento hablado completo"| D["WhisperSpeechTranscriber\n(OfflineRecognizer + Whisper, 3 hilos)"]
-    D -->|"Texto en idioma origen"| E["OfflineSpanishTranslator\n(ML Kit Translate -> Español)"]
-    E -->|"Texto traducido"| F["TranslationOutputDispatcher\n(OutputMode)"]
+    subgraph IO["Productor (Dispatchers.IO)"]
+        A["Audio interno\n(USAGE_MEDIA / USAGE_GAME)"] --> B["InternalAudioCapturer\n(16kHz MONO PCM16 -> FloatArray)"]
+        B --> C["VoiceActivitySegmenter\n(Silero VAD: pausa 250ms o máx 2.5s)"]
+    end
+
+    C -->|"Channel(capacity=2, DROP_OLDEST)"| D
+
+    subgraph CPU["Consumidor (Dispatchers.Default)"]
+        D["WhisperSpeechTranscriber\n(OfflineRecognizer + Whisper, 4 hilos)"] --> E["OfflineTextTranslator\n(ML Kit: origen -> destino)"]
+        E --> F["TranslationOutputDispatcher\n(OutputMode)"]
+    end
+
     F -->|"includesSubtitles"| G["SubtitleOverlayManager\n(WindowManager Overlay)"]
-    F -->|"includesVoiceDubbing"| H["SpanishVoiceSpeaker\n(TTS + AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)"]
+    F -->|"includesVoiceDubbing"| H["VoiceSpeaker\n(TTS multi-idioma + MAY_DUCK)"]
 ```
 
-Dentro de `TranslationPipelineOrchestrator.start(scope)`, el ciclo principal se ejecuta en `Dispatchers.IO` llamando en secuencia cinco operaciones atómicas y legibles:
-1. `captureAudioChunk()`
-2. `extractSpeechSegment(chunk)`
-3. `transcribeSegment(segment)`
-4. `translateToSpanish(text)`
-5. `dispatchOutput(translatedText, originalText)`
+- **Desacoplamiento captura vs. inferencia:** el productor lee `AudioRecord` y ejecuta Silero VAD continuamente sin detenerse mientras Whisper decodifica el segmento anterior.
+- **Protección contra retraso acumulado:** el `Channel` acotado con `BufferOverflow.DROP_OLDEST` garantiza que, en diálogos muy rápidos, siempre se procese el habla más reciente en lugar de acumular segundos de cola.
+- **Precalentamiento paralelo:** `textTranslator.ensureModelReady()` corre en paralelo al inicio sin retrasar el arranque de la captura de audio.
 
 ---
 
@@ -69,7 +73,7 @@ sequenceDiagram
     T->>P: startActivityAndCollapse (PendingIntent API 34+)
     P->>U: createScreenCaptureIntent()
     U-->>P: RESULT_OK + resultData
-    P->>S: ContextCompat.startForegroundService(resultCode, data, lang, mode)
+    P->>S: ContextCompat.startForegroundService(resultCode, data, source, target, mode)
     P->>P: finishWithoutAnimation()
     S->>S: startForeground(FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
     S->>S: getMediaProjection(resultCode, resultData)
@@ -78,26 +82,19 @@ sequenceDiagram
     S-->>T: TranslationState.setRunning(true) -> STATE_ACTIVE
 ```
 
-> **Regla crítica de Android 10–15+:** `startForeground()` con `ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION` siempre se invoca **antes** de obtener el objeto `MediaProjection`, evitando `SecurityException`.
+> **Regla crítica de Android 10–15+:** `startForeground()` con `ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION` siempre se ejecuta **antes** de `getMediaProjection()` para evitar `SecurityException`.
 
 ---
 
-## 4. Concurrencia, prevención de ANR y seguridad JNI
+## 4. Prevención de ANR, memoria y liberación segura de JNI
 
-- **Carga asíncrona de modelos pesados:** los archivos Whisper Small superan los ~350 MB. `TranslationForegroundService` instancia `VoiceActivitySegmenter` y `WhisperSpeechTranscriber` en `Dispatchers.IO`, mostrando un estado visual *"Cargando modelos Whisper en memoria…"* sin bloquear el hilo principal ni disparar ANR.
-- **Propiedad de recursos nativos (JNI):** la inferencia y la liberación de los punteros nativos (`OfflineRecognizer`, `OfflineStream`, `Vad`) están protegidas mediante banderas `AtomicBoolean` y orden inverso estricto en `TranslationPipelineOrchestrator.releaseAll()`:
-  1. Se detiene `AudioChunkSource` primero para desbloquear `AudioRecord.read()`.
-  2. Se cancela el `Job` del pipeline y, al finalizar (`finally` / `invokeOnCompletion`), se liberan en orden inverso: `OutputDispatcher` → `TextTranslator` → `SpeechTranscriber` → `SpeechSegmenter` → `AudioChunkSource`.
-  3. Esto evita condiciones de carrera (*use-after-free*) sobre JNI al detener el servicio en mitad de una decodificación.
-- **Control térmico y de memoria:**
-  - `PipelineConfig.INFERENCE_THREADS = 3` para Whisper y `VAD_THREADS = 1` para Silero VAD.
-  - `android:largeHeap="true"` en `AndroidManifest.xml`.
-  - `androidResources { noCompress += listOf("onnx", "txt") }` en `app/build.gradle.kts` para evitar descompresión en memoria y acelerar el acceso desde `AssetManager`.
-
----
-
-## 5. Por qué el overlay usa Views clásicas y no `ComposeView`
-
-`SubtitleOverlayManager` infla `res/layout/view_subtitle_overlay.xml` (`FrameLayout` + `LinearLayout` + `TextView`) directamente sobre `WindowManager` con `TYPE_APPLICATION_OVERLAY` y `FLAG_NOT_FOCUSABLE`.
-
-Aunque toda la pantalla de configuración usa Jetpack Compose, el overlay se mantiene deliberadamente con Views clásicas porque se adjunta desde un `Service` sin `Activity`: usar `ComposeView` requeriría mantener manualmente un `LifecycleOwner`, `SavedStateRegistryOwner` y `ViewModelStoreOwner` sintéticos, añadiendo complejidad y riesgo de fugas sin beneficio visual para una caja de subtítulos ligera.
+- **Carga asíncrona en `Dispatchers.IO`:** modelos como Whisper Small (~360 MB) se cargan fuera del hilo principal mientras la UI y el overlay muestran *"Cargando modelos Whisper en memoria…"*.
+- **Liberación ordenada en reversa (`releaseAll()`):**
+  1. `audioChunkSource.stop()` desbloquea `AudioRecord.read()`.
+  2. Se cancela el `Job` del pipeline y, únicamente al concluir tanto el productor como el consumidor (`finally` / `invokeOnCompletion`), se liberan en orden inverso: `OutputDispatcher` → `TextTranslator` → `SpeechTranscriber` → `SpeechSegmenter` → `AudioChunkSource`.
+  3. Las banderas `AtomicBoolean` evitan doble liberación y condiciones de carrera JNI.
+- **TTS multi-idioma con cola inteligente (`VoiceSpeaker`):**
+  - Configura automáticamente `TextToSpeech` en el `ttsLocaleTag` del idioma destino.
+  - Usa `QUEUE_ADD` cuando hay menos de `TTS_MAX_QUEUED_UTTERANCES` (2) locuciones pendientes para no cortar palabras, y `QUEUE_FLUSH` si se acumula cola para mantenerse sincronizado.
+  - Libera `AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK` al completarse la última locución pendiente.
+- **Overlay con Views clásicas:** `SubtitleOverlayManager` utiliza `res/layout/view_subtitle_overlay.xml` (`FrameLayout` + `TextView`) en lugar de `ComposeView` porque se adjunta desde un `Service` sin `Activity`, evitando gestionar `LifecycleOwner` / `SavedStateRegistryOwner` sintéticos en `WindowManager`.

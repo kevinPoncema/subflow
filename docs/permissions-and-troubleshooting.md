@@ -6,48 +6,42 @@
 
 | Permiso | Propósito | Solicitud |
 | --- | --- | --- |
-| `RECORD_AUDIO` | Requerido por Android para instanciar `AudioRecord` incluso al capturar audio interno vía `AudioPlaybackCapture`. | En tiempo de ejecución desde `MainActivity`. |
-| `FOREGROUND_SERVICE` y `FOREGROUND_SERVICE_MEDIA_PROJECTION` | Permite mantener activo `TranslationForegroundService` con captura de audio del sistema en segundo plano. | Declarativo + consentimiento interactivo de `MediaProjection`. |
-| `POST_NOTIFICATIONS` | Muestra la notificación persistente con estado del motor y acción rápida **Detener** (Android 13 / API 33+). | En tiempo de ejecución desde `MainActivity`. |
-| `SYSTEM_ALERT_WINDOW` | Permite a `SubtitleOverlayManager` dibujar los subtítulos flotantes sobre otras aplicaciones. | Ajustes del sistema (`ACTION_MANAGE_OVERLAY_PERMISSION`). |
-| `INTERNET` | Usado **únicamente** para la descarga inicial del paquete offline de ML Kit Translate. | Declarativo. |
+| `RECORD_AUDIO` | Requerido por Android para inicializar `AudioRecord` incluso en captura interna (`AudioPlaybackCapture`). | En tiempo de ejecución desde `MainActivity`. |
+| `FOREGROUND_SERVICE` y `FOREGROUND_SERVICE_MEDIA_PROJECTION` | Mantiene activo `TranslationForegroundService` capturando audio del sistema en segundo plano. | Declarativo + consentimiento interactivo de `MediaProjection`. |
+| `POST_NOTIFICATIONS` | Muestra la notificación persistente y el botón **Detener** (Android 13 / API 33+). | En tiempo de ejecución desde `MainActivity`. |
+| `SYSTEM_ALERT_WINDOW` | Permite a `SubtitleOverlayManager` dibujar la caja de subtítulos flotante sobre otras aplicaciones. | Ajustes del sistema (`ACTION_MANAGE_OVERLAY_PERMISSION`). |
+| `INTERNET` | Usado únicamente para la descarga inicial de paquetes de idiomas de ML Kit Translate. | Declarativo. |
 
 ---
 
-## 2. Restricciones de `AudioPlaybackCapture` en Android
+## 2. Restricciones de `AudioPlaybackCapture` y audio del sistema
 
-Android impone reglas de privacidad y derechos de autor a la captura de audio interno:
-
-- **Apps compatibles:** navegadores (Chrome, Firefox), YouTube, reproductores locales (VLC), podcasts, videollamadas o juegos que no deshabiliten captura (`USAGE_MEDIA` y `USAGE_GAME`).
-- **Apps bloqueadas por DRM:** servicios como Netflix, Disney+, Prime Video o Spotify suelen marcar su audio con `ALLOW_CAPTURE_BY_NONE` o DRM hardware; en esos casos `AudioRecord` recibirá silencio (ceros) por diseño del sistema operativo.
-- **Prevención de eco con doblaje TTS:** `InternalAudioCapturer` llama explícitamente a `.excludeUid(Process.myUid())` para que la voz sintetizada por `SpanishVoiceSpeaker` nunca vuelva a entrar al pipeline de captura. Además, el TTS solicita `AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK` para atenuar temporalmente el volumen del video original mientras habla y restaurarlo al terminar cada locución.
+- **Apps compatibles:** YouTube, Chrome, Firefox, VLC, podcasts, videollamadas y juegos que permitan captura de audio (`USAGE_MEDIA` y `USAGE_GAME`).
+- **Apps bloqueadas por DRM:** apps como Netflix, Prime Video, Disney+ o Spotify suelen bloquear `AudioPlaybackCapture` a nivel de sistema (`ALLOW_CAPTURE_BY_NONE` / DRM), entregando silencio al capturador por diseño de Android.
+- **Sin eco en doblaje por voz:** `InternalAudioCapturer` llama explícitamente a `.excludeUid(Process.myUid())` para que la voz del TTS no vuelva a capturarse, y `VoiceSpeaker` solicita `AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK` para atenuar temporalmente el audio original mientras habla.
 
 ---
 
 ## 3. Solución de problemas frecuentes
 
-### La app indica "Faltan modelos ONNX en assets/"
-- Verifica que los 4 archivos existan con los nombres exactos dentro de `app/src/main/assets/`:
+### La app muestra "Faltan modelos ONNX en assets/"
+- Verifica las rutas exactas en `app/src/main/assets/`:
   - `silero_vad.onnx`
   - `stt/encoder.onnx`
   - `stt/decoder.onnx`
   - `stt/tokens.txt`
-- Recompila e instala nuevamente (`./gradlew :app:assembleDebug`).
+- Recompila e instala de nuevo (`./gradlew :app:installDebug`).
 
-### Error `UnsatisfiedLinkError` al abrir en un emulador
-- El proyecto filtra binarios nativos exclusivamente a `arm64-v8a` (`ndk { abiFilters += listOf("arm64-v8a") }`) para reducir el peso del APK.
-- Ejecuta la aplicación en un **teléfono físico Android 10+ de 64 bits (`arm64-v8a`)** o en un emulador con imagen de sistema `arm64-v8a`.
+### Error `UnsatisfiedLinkError` en emulador
+- El APK empaqueta binarios únicamente para **`arm64-v8a`**. Ejecútalo en un teléfono físico Android 10+ de 64 bits o en un emulador con imagen `arm64-v8a`.
 
-### Se ven los subtítulos con texto original pero no se traduce o no aparecen traducciones
-- Asegúrate de haber pulsado **Descargar paquete offline** para el idioma de origen seleccionado antes de desconectarte de Internet.
-- Comprueba en Logcat el tag `OfflineSpanishTranslator` para confirmar el mensaje `"Modelo ML Kit offline listo"`.
+### El doblaje TTS no se escucha en el idioma destino elegido
+- Abre **Ajustes de Android → Accesibilidad / Idioma → Salida de texto a voz** y descarga los datos de voz del idioma destino (por ejemplo Inglés, Italiano, Alemán, Francés, Portugués, Ruso o Español).
+- Comprueba en Logcat el tag `VoiceSpeaker` para verificar si el motor TTS informó `LANG_MISSING_DATA`.
 
-### El doblaje TTS no habla en español
-- Verifica en **Ajustes de Android → Accesibilidad / Idioma → Salida de texto a voz** que el motor TTS del dispositivo (por ejemplo, *Servicios de voz de Google*) tenga instalado el paquete de voz **Español**.
-
-### La carga inicial tarda unos segundos al iniciar el servicio
-- Con **Whisper Small** (~360 MB), la carga de `encoder.onnx` y `decoder.onnx` en ONNX Runtime ocurre en segundo plano (`Dispatchers.IO`) y puede tardar entre 2 y 8 segundos según el procesador y la memoria del teléfono.
-- Si deseas menor tiempo de arranque y menor latencia por frase, puedes sustituir los archivos en `assets/stt/` por **Whisper Base int8** o **Whisper Tiny int8** sin cambiar una sola línea de código.
+### Quiero reducir aún más la latencia
+- El pipeline ya separa captura/VAD y Whisper en corutinas paralelas (`Channel` con `DROP_OLDEST`), segmentos máximos de `2.5 s`, pausa de `250 ms` y `4` hilos.
+- Si estás usando **Whisper Small** (~360 MB), cambiar los archivos de `app/src/main/assets/stt/` por **Whisper Base `int8`** (~165 MB) o **Whisper Tiny `int8`** (~110 MB) reduce la latencia de inferencia entre 2× y 3× sin cambiar código.
 
 ### El mosaico de Ajustes Rápidos no aparece automáticamente
-- Desliza dos veces la barra de notificaciones, toca el icono de editar mosaicos (lápiz), busca **SubFlow Traductor** en la lista inferior y arrástralo a tus mosaicos activos.
+- Desliza dos veces el panel de notificaciones, pulsa el icono de editar mosaicos, busca **SubFlow Traductor** y arrástralo a tus mosaicos activos.
