@@ -2,10 +2,14 @@ package com.example.subflow.pipeline
 
 import android.util.Log
 import com.example.subflow.config.OutputMode
+import com.example.subflow.config.PipelineConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
@@ -27,47 +31,70 @@ class TranslationPipelineOrchestrator(
     fun start(scope: CoroutineScope) {
         if (isStopped.get() || pipelineJob != null) return
 
-        pipelineJob = scope.launch(Dispatchers.IO) {
+        pipelineJob = scope.launch(Dispatchers.Default) {
+            val segmentChannel = Channel<FloatArray>(
+                capacity = PipelineConfig.SEGMENT_QUEUE_CAPACITY,
+                onBufferOverflow = BufferOverflow.DROP_OLDEST
+            )
+
             try {
                 outputDispatcher.onPipelineStarted(initialStatusText)
-                textTranslator.ensureModelReady()
-                audioChunkSource.start()
 
-                while (isActive && !isStopped.get()) {
-                    val chunk = captureAudioChunk() ?: break
-                    if (chunk.isEmpty()) continue
-
-                    val segment = extractSpeechSegment(chunk) ?: continue
-                    val recognizedText = transcribeSegment(segment)
-                    if (recognizedText.isBlank()) continue
-
-                    val translatedText = translateToSpanish(recognizedText)
-                    if (translatedText.isBlank()) continue
-
-                    dispatchOutput(translatedText = translatedText, originalText = recognizedText)
+                // Precalentar modelo de ML Kit en paralelo sin retrasar el inicio de la captura.
+                val modelWarmupJob = launch(Dispatchers.IO) {
+                    textTranslator.ensureModelReady()
                 }
 
-                if (!isStopped.get()) {
-                    val pendingSegment = speechSegmenter.flushPendingSegment()
-                    if (pendingSegment != null) {
-                        val recognizedText = transcribeSegment(pendingSegment)
-                        if (recognizedText.isNotBlank()) {
-                            val translatedText = translateToSpanish(recognizedText)
-                            if (translatedText.isNotBlank()) {
-                                dispatchOutput(
-                                    translatedText = translatedText,
-                                    originalText = recognizedText
-                                )
+                coroutineScope {
+                    // Productor en Dispatchers.IO: captura audio y segmenta con Silero VAD sin bloquearse por Whisper.
+                    launch(Dispatchers.IO) {
+                        try {
+                            audioChunkSource.start()
+                            while (isActive && !isStopped.get()) {
+                                val chunk = captureAudioChunk() ?: break
+                                if (chunk.isEmpty()) continue
+
+                                val segment = extractSpeechSegment(chunk) ?: continue
+                                segmentChannel.trySend(segment)
                             }
+
+                            if (!isStopped.get()) {
+                                speechSegmenter.flushPendingSegment()?.let { pending ->
+                                    segmentChannel.trySend(pending)
+                                }
+                            }
+                        } finally {
+                            segmentChannel.close()
+                        }
+                    }
+
+                    // Consumidor en Dispatchers.Default: ejecuta Whisper STT -> ML Kit Translate -> Salida.
+                    launch(Dispatchers.Default) {
+                        for (segment in segmentChannel) {
+                            if (!isActive || isStopped.get()) break
+
+                            val recognizedText = transcribeSegment(segment)
+                            if (recognizedText.isBlank()) continue
+
+                            val translatedText = translateText(recognizedText)
+                            if (translatedText.isBlank()) continue
+
+                            dispatchOutput(
+                                translatedText = translatedText,
+                                originalText = recognizedText
+                            )
                         }
                     }
                 }
+
+                modelWarmupJob.cancel()
             } catch (e: CancellationException) {
                 throw e
             } catch (t: Throwable) {
                 Log.e(TAG, "Error durante la ejecución del pipeline de traducción", t)
                 onPipelineError(t)
             } finally {
+                segmentChannel.close()
                 releaseResourcesInReverseOrder()
             }
         }
@@ -110,7 +137,7 @@ class TranslationPipelineOrchestrator(
         return speechTranscriber.transcribe(segment)
     }
 
-    private suspend fun translateToSpanish(text: String): String {
+    private suspend fun translateText(text: String): String {
         return textTranslator.translate(text)
     }
 

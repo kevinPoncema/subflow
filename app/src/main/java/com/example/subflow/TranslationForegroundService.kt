@@ -14,15 +14,15 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import com.example.subflow.config.OutputMode
 import com.example.subflow.config.PipelineConfig
-import com.example.subflow.config.SupportedSourceLanguage
+import com.example.subflow.config.SupportedLanguage
 import com.example.subflow.config.TranslationPreferencesRepository
 import com.example.subflow.pipeline.ForegroundNotificationHelper
 import com.example.subflow.pipeline.InternalAudioCapturer
-import com.example.subflow.pipeline.OfflineSpanishTranslator
-import com.example.subflow.pipeline.SpanishVoiceSpeaker
+import com.example.subflow.pipeline.OfflineTextTranslator
 import com.example.subflow.pipeline.TranslationOutputDispatcher
 import com.example.subflow.pipeline.TranslationPipelineOrchestrator
 import com.example.subflow.pipeline.VoiceActivitySegmenter
+import com.example.subflow.pipeline.VoiceSpeaker
 import com.example.subflow.pipeline.WhisperSpeechTranscriber
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -148,7 +148,8 @@ class TranslationForegroundService : Service() {
             return
         }
 
-        val selectedLanguage = resolveSourceLanguage(intent)
+        val sourceLanguage = resolveSourceLanguage(intent)
+        val targetLanguage = resolveTargetLanguage(intent)
         val outputMode = resolveOutputMode(intent)
 
         TranslationState.setRunning(
@@ -186,10 +187,10 @@ class TranslationForegroundService : Service() {
 
         // Inicializar los modelos ONNX (~360 MB) en Dispatchers.IO para no bloquear el hilo principal (evita ANR).
         val overlayManager = SubtitleOverlayManager(this)
-        val voiceSpeaker = SpanishVoiceSpeaker(this)
+        val voiceSpeaker = VoiceSpeaker(this, initialLanguage = targetLanguage)
         val outputDispatcher = TranslationOutputDispatcher(
             subtitleOverlayManager = overlayManager,
-            spanishVoiceSpeaker = voiceSpeaker,
+            voiceSpeaker = voiceSpeaker,
             initialOutputMode = outputMode
         )
         outputDispatcher.onPipelineStarted(getString(R.string.subtitle_loading_models))
@@ -213,13 +214,16 @@ class TranslationForegroundService : Service() {
 
                 transcriber = WhisperSpeechTranscriber(
                     assetManager = assets,
-                    selectedLanguage = selectedLanguage
+                    selectedLanguage = sourceLanguage
                 )
                 if (!isActive || isDestroyed.get()) {
                     throw CancellationException("Servicio detenido durante la carga de Whisper")
                 }
 
-                val translator = OfflineSpanishTranslator(selectedLanguage)
+                val translator = OfflineTextTranslator(
+                    sourceLanguage = sourceLanguage,
+                    targetLanguage = targetLanguage
+                )
                 val createdOrchestrator = TranslationPipelineOrchestrator(
                     audioChunkSource = audioCapturer,
                     speechSegmenter = segmenter,
@@ -243,7 +247,11 @@ class TranslationForegroundService : Service() {
 
                 orchestrator = createdOrchestrator
                 TranslationState.updateStatusMessage(
-                    getString(R.string.service_detail_listening_format, selectedLanguage.displayName)
+                    getString(
+                        R.string.service_detail_listening_format,
+                        sourceLanguage.shortName,
+                        targetLanguage.shortName
+                    )
                 )
                 createdOrchestrator.start(serviceScope)
             } catch (e: CancellationException) {
@@ -299,12 +307,21 @@ class TranslationForegroundService : Service() {
         }
     }
 
-    private fun resolveSourceLanguage(intent: Intent?): SupportedSourceLanguage {
+    private fun resolveSourceLanguage(intent: Intent?): SupportedLanguage {
         val extraCode = intent?.getStringExtra(PipelineConfig.EXTRA_SOURCE_LANG)
         return if (!extraCode.isNullOrBlank()) {
-            SupportedSourceLanguage.fromMlKitCode(extraCode)
+            SupportedLanguage.fromMlKitCode(extraCode, fallback = SupportedLanguage.DEFAULT_SOURCE)
         } else {
             preferencesRepository.sourceLanguage
+        }
+    }
+
+    private fun resolveTargetLanguage(intent: Intent?): SupportedLanguage {
+        val extraCode = intent?.getStringExtra(PipelineConfig.EXTRA_TARGET_LANG)
+        return if (!extraCode.isNullOrBlank()) {
+            SupportedLanguage.fromMlKitCode(extraCode, fallback = SupportedLanguage.DEFAULT_TARGET)
+        } else {
+            preferencesRepository.targetLanguage
         }
     }
 

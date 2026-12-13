@@ -26,6 +26,8 @@ class PermissionBridgeActivity : ComponentActivity() {
         if (result.resultCode == RESULT_OK && resultData != null) {
             val sourceLang = intent?.getStringExtra(PipelineConfig.EXTRA_SOURCE_LANG)
                 ?: preferencesRepository.sourceLanguage.mlKitCode
+            val targetLang = intent?.getStringExtra(PipelineConfig.EXTRA_TARGET_LANG)
+                ?: preferencesRepository.targetLanguage.mlKitCode
             val outputMode = intent?.getStringExtra(PipelineConfig.EXTRA_OUTPUT_MODE)
                 ?: preferencesRepository.outputMode.name
 
@@ -34,6 +36,7 @@ class PermissionBridgeActivity : ComponentActivity() {
                 putExtra(PipelineConfig.EXTRA_RESULT_CODE, result.resultCode)
                 putExtra(PipelineConfig.EXTRA_RESULT_DATA, resultData)
                 putExtra(PipelineConfig.EXTRA_SOURCE_LANG, sourceLang)
+                putExtra(PipelineConfig.EXTRA_TARGET_LANG, targetLang)
                 putExtra(PipelineConfig.EXTRA_OUTPUT_MODE, outputMode)
             }
             ContextCompat.startForegroundService(this, serviceIntent)

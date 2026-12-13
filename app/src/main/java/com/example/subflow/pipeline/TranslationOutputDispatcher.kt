@@ -6,7 +6,7 @@ import java.util.concurrent.atomic.AtomicReference
 
 class TranslationOutputDispatcher(
     private val subtitleOverlayManager: SubtitleOverlayManager,
-    private val spanishVoiceSpeaker: SpanishVoiceSpeaker,
+    private val voiceSpeaker: VoiceSpeaker,
     initialOutputMode: OutputMode
 ) : OutputDispatcher {
 
@@ -32,7 +32,7 @@ class TranslationOutputDispatcher(
             )
         }
         if (mode.includesVoiceDubbing) {
-            spanishVoiceSpeaker.speak(cleanTranslation)
+            voiceSpeaker.speak(cleanTranslation)
         }
     }
 
@@ -44,12 +44,12 @@ class TranslationOutputDispatcher(
             subtitleOverlayManager.hide()
         }
         if (!outputMode.includesVoiceDubbing) {
-            spanishVoiceSpeaker.stopSpeaking()
+            voiceSpeaker.stopSpeaking()
         }
     }
 
     override fun release() {
-        spanishVoiceSpeaker.release()
+        voiceSpeaker.release()
         subtitleOverlayManager.release()
     }
 }

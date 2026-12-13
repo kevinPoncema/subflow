@@ -17,7 +17,7 @@ import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
 import com.example.subflow.config.OutputMode
 import com.example.subflow.config.PipelineConfig
-import com.example.subflow.config.SupportedSourceLanguage
+import com.example.subflow.config.SupportedLanguage
 import com.example.subflow.config.TranslationPreferencesRepository
 import com.example.subflow.pipeline.ForegroundNotificationHelper
 import com.example.subflow.ui.SubFlowScreen
@@ -76,7 +76,8 @@ class MainActivity : ComponentActivity() {
         preferencesRepository = TranslationPreferencesRepository(this)
         uiState.update { state ->
             state.copy(
-                selectedLanguage = preferencesRepository.sourceLanguage,
+                sourceLanguage = preferencesRepository.sourceLanguage,
+                targetLanguage = preferencesRepository.targetLanguage,
                 outputMode = preferencesRepository.outputMode,
                 needsNotificationPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
             )
@@ -89,7 +90,9 @@ class MainActivity : ComponentActivity() {
                 SubFlowScreen(
                     uiState = state,
                     onToggleService = ::toggleTranslationService,
-                    onSelectLanguage = ::selectSourceLanguage,
+                    onSelectSourceLanguage = ::selectSourceLanguage,
+                    onSelectTargetLanguage = ::selectTargetLanguage,
+                    onSwapLanguages = ::swapLanguages,
                     onDownloadModel = ::downloadSelectedOfflineModel,
                     onSelectOutputMode = ::selectOutputMode,
                     onRequestAudioPermission = {
@@ -159,6 +162,10 @@ class MainActivity : ComponentActivity() {
                 preferencesRepository.sourceLanguage.mlKitCode
             )
             putExtra(
+                PipelineConfig.EXTRA_TARGET_LANG,
+                preferencesRepository.targetLanguage.mlKitCode
+            )
+            putExtra(
                 PipelineConfig.EXTRA_OUTPUT_MODE,
                 preferencesRepository.outputMode.name
             )
@@ -166,12 +173,36 @@ class MainActivity : ComponentActivity() {
         startActivity(bridgeIntent)
     }
 
-    private fun selectSourceLanguage(language: SupportedSourceLanguage) {
-        if (preferencesRepository.sourceLanguage == language) return
-        preferencesRepository.sourceLanguage = language
+    private fun selectSourceLanguage(language: SupportedLanguage) {
+        val currentSource = preferencesRepository.sourceLanguage
+        val currentTarget = preferencesRepository.targetLanguage
+        if (currentSource == language) return
+
+        val nextTarget = if (language == currentTarget) currentSource else currentTarget
+        applyLanguagePair(source = language, target = nextTarget)
+    }
+
+    private fun selectTargetLanguage(language: SupportedLanguage) {
+        val currentSource = preferencesRepository.sourceLanguage
+        val currentTarget = preferencesRepository.targetLanguage
+        if (currentTarget == language) return
+
+        val nextSource = if (language == currentSource) currentTarget else currentSource
+        applyLanguagePair(source = nextSource, target = language)
+    }
+
+    private fun swapLanguages() {
+        val currentSource = preferencesRepository.sourceLanguage
+        val currentTarget = preferencesRepository.targetLanguage
+        applyLanguagePair(source = currentTarget, target = currentSource)
+    }
+
+    private fun applyLanguagePair(source: SupportedLanguage, target: SupportedLanguage) {
+        preferencesRepository.setLanguagePair(source = source, target = target)
         uiState.update { state ->
             state.copy(
-                selectedLanguage = language,
+                sourceLanguage = source,
+                targetLanguage = target,
                 modelStatus = TranslationModelStatus.Checking
             )
         }
@@ -236,15 +267,18 @@ class MainActivity : ComponentActivity() {
     private fun checkOfflineModelStatus() {
         if (uiState.value.modelStatus is TranslationModelStatus.Downloading) return
 
-        val selectedLanguage = preferencesRepository.sourceLanguage
+        val sourceLanguage = preferencesRepository.sourceLanguage
+        val targetLanguage = preferencesRepository.targetLanguage
         RemoteModelManager.getInstance()
             .getDownloadedModels(TranslateRemoteModel::class.java)
             .addOnSuccessListener { downloadedModels ->
                 val downloadedCodes = downloadedModels.mapTo(mutableSetOf()) { it.language }
-                val ready = selectedLanguage.mlKitCode in downloadedCodes &&
-                    PipelineConfig.TARGET_ML_KIT_LANGUAGE in downloadedCodes
+                val ready = sourceLanguage.mlKitCode in downloadedCodes &&
+                    targetLanguage.mlKitCode in downloadedCodes
                 uiState.update { state ->
-                    if (state.selectedLanguage == selectedLanguage) {
+                    if (state.sourceLanguage == sourceLanguage &&
+                        state.targetLanguage == targetLanguage
+                    ) {
                         state.copy(
                             modelStatus = if (ready) {
                                 TranslationModelStatus.Ready
@@ -271,14 +305,15 @@ class MainActivity : ComponentActivity() {
     private fun downloadSelectedOfflineModel() {
         if (uiState.value.modelStatus is TranslationModelStatus.Downloading) return
 
-        val selectedLanguage = preferencesRepository.sourceLanguage
+        val sourceLanguage = preferencesRepository.sourceLanguage
+        val targetLanguage = preferencesRepository.targetLanguage
         uiState.update { state ->
             state.copy(modelStatus = TranslationModelStatus.Downloading)
         }
 
         val options = TranslatorOptions.Builder()
-            .setSourceLanguage(selectedLanguage.mlKitCode)
-            .setTargetLanguage(PipelineConfig.TARGET_ML_KIT_LANGUAGE)
+            .setSourceLanguage(sourceLanguage.mlKitCode)
+            .setTargetLanguage(targetLanguage.mlKitCode)
             .build()
         val translator = Translation.getClient(options)
         val conditions = DownloadConditions.Builder().build()

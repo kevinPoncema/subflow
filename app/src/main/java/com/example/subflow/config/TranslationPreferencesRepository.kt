@@ -11,16 +11,31 @@ class TranslationPreferencesRepository(context: Context) {
         Context.MODE_PRIVATE
     )
 
-    var sourceLanguage: SupportedSourceLanguage
-        get() = SupportedSourceLanguage.fromMlKitCode(
-            prefs.getString(
+    var sourceLanguage: SupportedLanguage
+        get() = SupportedLanguage.fromMlKitCode(
+            code = prefs.getString(
                 PipelineConfig.PREF_KEY_SOURCE_LANGUAGE,
-                SupportedSourceLanguage.DEFAULT.mlKitCode
-            )
+                SupportedLanguage.DEFAULT_SOURCE.mlKitCode
+            ),
+            fallback = SupportedLanguage.DEFAULT_SOURCE
         )
         set(value) {
             prefs.edit {
                 putString(PipelineConfig.PREF_KEY_SOURCE_LANGUAGE, value.mlKitCode)
+            }
+        }
+
+    var targetLanguage: SupportedLanguage
+        get() = SupportedLanguage.fromMlKitCode(
+            code = prefs.getString(
+                PipelineConfig.PREF_KEY_TARGET_LANGUAGE,
+                SupportedLanguage.DEFAULT_TARGET.mlKitCode
+            ),
+            fallback = SupportedLanguage.DEFAULT_TARGET
+        )
+        set(value) {
+            prefs.edit {
+                putString(PipelineConfig.PREF_KEY_TARGET_LANGUAGE, value.mlKitCode)
             }
         }
 
@@ -36,4 +51,11 @@ class TranslationPreferencesRepository(context: Context) {
                 putString(PipelineConfig.PREF_KEY_OUTPUT_MODE, value.name)
             }
         }
+
+    fun setLanguagePair(source: SupportedLanguage, target: SupportedLanguage) {
+        prefs.edit {
+            putString(PipelineConfig.PREF_KEY_SOURCE_LANGUAGE, source.mlKitCode)
+            putString(PipelineConfig.PREF_KEY_TARGET_LANGUAGE, target.mlKitCode)
+        }
+    }
 }

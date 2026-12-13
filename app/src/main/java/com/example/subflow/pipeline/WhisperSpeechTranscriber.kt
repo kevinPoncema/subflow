@@ -3,7 +3,7 @@ package com.example.subflow.pipeline
 import android.content.res.AssetManager
 import android.util.Log
 import com.example.subflow.config.PipelineConfig
-import com.example.subflow.config.SupportedSourceLanguage
+import com.example.subflow.config.SupportedLanguage
 import com.k2fsa.sherpa.onnx.FeatureConfig
 import com.k2fsa.sherpa.onnx.OfflineModelConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
@@ -13,7 +13,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 class WhisperSpeechTranscriber(
     assetManager: AssetManager,
-    selectedLanguage: SupportedSourceLanguage
+    selectedLanguage: SupportedLanguage
 ) : SpeechTranscriber {
 
     private val isReleased = AtomicBoolean(false)

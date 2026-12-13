@@ -1,7 +1,7 @@
 package com.example.subflow.ui
 
 import com.example.subflow.config.OutputMode
-import com.example.subflow.config.SupportedSourceLanguage
+import com.example.subflow.config.SupportedLanguage
 
 sealed interface TranslationModelStatus {
     data object Checking : TranslationModelStatus
@@ -14,7 +14,8 @@ sealed interface TranslationModelStatus {
 data class SubFlowUiState(
     val isServiceRunning: Boolean = false,
     val serviceDetailMessage: String? = null,
-    val selectedLanguage: SupportedSourceLanguage = SupportedSourceLanguage.DEFAULT,
+    val sourceLanguage: SupportedLanguage = SupportedLanguage.DEFAULT_SOURCE,
+    val targetLanguage: SupportedLanguage = SupportedLanguage.DEFAULT_TARGET,
     val outputMode: OutputMode = OutputMode.DEFAULT,
     val hasAudioPermission: Boolean = false,
     val needsNotificationPermission: Boolean = true,

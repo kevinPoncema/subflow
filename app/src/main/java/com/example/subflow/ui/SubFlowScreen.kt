@@ -30,7 +30,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudDownload
@@ -43,6 +42,7 @@ import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.SpatialAudio
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -51,6 +51,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -63,6 +64,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -77,15 +81,22 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.example.subflow.R
 import com.example.subflow.config.OutputMode
-import com.example.subflow.config.SupportedSourceLanguage
+import com.example.subflow.config.SupportedLanguage
 import com.example.subflow.ui.theme.SubFlowPalette
 import com.example.subflow.ui.theme.SubFlowTheme
+
+private enum class ActiveLanguageSlot {
+    SOURCE,
+    TARGET
+}
 
 @Composable
 fun SubFlowScreen(
     uiState: SubFlowUiState,
     onToggleService: () -> Unit,
-    onSelectLanguage: (SupportedSourceLanguage) -> Unit,
+    onSelectSourceLanguage: (SupportedLanguage) -> Unit,
+    onSelectTargetLanguage: (SupportedLanguage) -> Unit,
+    onSwapLanguages: () -> Unit,
     onDownloadModel: () -> Unit,
     onSelectOutputMode: (OutputMode) -> Unit,
     onRequestAudioPermission: () -> Unit,
@@ -116,9 +127,12 @@ fun SubFlowScreen(
 
             item(key = "language_and_model") {
                 LanguageAndModelCard(
-                    selectedLanguage = uiState.selectedLanguage,
+                    sourceLanguage = uiState.sourceLanguage,
+                    targetLanguage = uiState.targetLanguage,
                     modelStatus = uiState.modelStatus,
-                    onSelectLanguage = onSelectLanguage,
+                    onSelectSourceLanguage = onSelectSourceLanguage,
+                    onSelectTargetLanguage = onSelectTargetLanguage,
+                    onSwapLanguages = onSwapLanguages,
                     onDownloadModel = onDownloadModel
                 )
             }
@@ -377,74 +391,83 @@ private fun HeroControlCard(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LanguageAndModelCard(
-    selectedLanguage: SupportedSourceLanguage,
+    sourceLanguage: SupportedLanguage,
+    targetLanguage: SupportedLanguage,
     modelStatus: TranslationModelStatus,
-    onSelectLanguage: (SupportedSourceLanguage) -> Unit,
+    onSelectSourceLanguage: (SupportedLanguage) -> Unit,
+    onSelectTargetLanguage: (SupportedLanguage) -> Unit,
+    onSwapLanguages: () -> Unit,
     onDownloadModel: () -> Unit
 ) {
+    var activeSlot by rememberSaveable { mutableStateOf(ActiveLanguageSlot.SOURCE) }
+
     SectionCard(
         icon = Icons.Rounded.Translate,
         title = stringResource(R.string.section_language_model)
     ) {
-        Surface(
+        Row(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+            LanguageSlotPill(
+                label = stringResource(R.string.hint_source_language),
+                languageName = sourceLanguage.shortName,
+                selected = activeSlot == ActiveLanguageSlot.SOURCE,
+                onClick = { activeSlot = ActiveLanguageSlot.SOURCE },
+                modifier = Modifier.weight(1f)
+            )
+
+            FilledTonalIconButton(
+                onClick = onSwapLanguages,
+                modifier = Modifier.size(42.dp)
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.hint_source_language),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = selectedLanguage.displayName,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
                 Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 8.dp)
+                    imageVector = Icons.Rounded.SwapHoriz,
+                    contentDescription = stringResource(R.string.action_swap_languages),
+                    modifier = Modifier.size(22.dp)
                 )
-
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.primaryContainer
-                ) {
-                    Text(
-                        text = stringResource(R.string.target_language_spanish_short),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                    )
-                }
             }
+
+            LanguageSlotPill(
+                label = stringResource(R.string.hint_target_language),
+                languageName = targetLanguage.shortName,
+                selected = activeSlot == ActiveLanguageSlot.TARGET,
+                onClick = { activeSlot = ActiveLanguageSlot.TARGET },
+                modifier = Modifier.weight(1f)
+            )
         }
+
+        Text(
+            text = stringResource(
+                if (activeSlot == ActiveLanguageSlot.SOURCE) {
+                    R.string.label_selecting_source
+                } else {
+                    R.string.label_selecting_target
+                }
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
 
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            SupportedSourceLanguage.entries.forEach { language ->
-                val selected = language == selectedLanguage
+            SupportedLanguage.entries.forEach { language ->
+                val isSelected = when (activeSlot) {
+                    ActiveLanguageSlot.SOURCE -> language == sourceLanguage
+                    ActiveLanguageSlot.TARGET -> language == targetLanguage
+                }
                 FilterChip(
-                    selected = selected,
-                    onClick = { onSelectLanguage(language) },
+                    selected = isSelected,
+                    onClick = {
+                        when (activeSlot) {
+                            ActiveLanguageSlot.SOURCE -> onSelectSourceLanguage(language)
+                            ActiveLanguageSlot.TARGET -> onSelectTargetLanguage(language)
+                        }
+                    },
                     label = {
                         Text(
                             text = language.displayName,
@@ -489,17 +512,20 @@ private fun LanguageAndModelCard(
                     TranslationModelStatus.Checking -> stringResource(R.string.model_status_checking)
                     TranslationModelStatus.Ready -> stringResource(
                         R.string.model_status_ready_format,
-                        selectedLanguage.displayName
+                        sourceLanguage.shortName,
+                        targetLanguage.shortName
                     )
 
                     TranslationModelStatus.Pending -> stringResource(
                         R.string.model_status_pending_format,
-                        selectedLanguage.displayName
+                        sourceLanguage.shortName,
+                        targetLanguage.shortName
                     )
 
                     TranslationModelStatus.Downloading -> stringResource(
                         R.string.model_status_downloading_format,
-                        selectedLanguage.displayName
+                        sourceLanguage.shortName,
+                        targetLanguage.shortName
                     )
 
                     is TranslationModelStatus.Error -> stringResource(
@@ -542,6 +568,67 @@ private fun LanguageAndModelCard(
                     else -> stringResource(R.string.action_download_model)
                 },
                 style = MaterialTheme.typography.labelLarge
+            )
+        }
+    }
+}
+
+@Composable
+private fun LanguageSlotPill(
+    label: String,
+    languageName: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val containerColor by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+        },
+        label = "languageSlotBg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.outlineVariant
+        },
+        label = "languageSlotBorder"
+    )
+
+    Surface(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(14.dp),
+        color = containerColor,
+        border = BorderStroke(width = if (selected) 1.5.dp else 1.dp, color = borderColor)
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.Start
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (selected) {
+                    MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+            )
+            Text(
+                text = languageName,
+                style = MaterialTheme.typography.titleSmall,
+                color = if (selected) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -945,7 +1032,8 @@ private fun SubFlowScreenLightPreview() {
         SubFlowScreen(
             uiState = SubFlowUiState(
                 isServiceRunning = false,
-                selectedLanguage = SupportedSourceLanguage.ENGLISH,
+                sourceLanguage = SupportedLanguage.ENGLISH,
+                targetLanguage = SupportedLanguage.SPANISH,
                 outputMode = OutputMode.SUBTITLES_ONLY,
                 hasAudioPermission = true,
                 needsNotificationPermission = true,
@@ -955,7 +1043,9 @@ private fun SubFlowScreenLightPreview() {
                 modelStatus = TranslationModelStatus.Ready
             ),
             onToggleService = {},
-            onSelectLanguage = {},
+            onSelectSourceLanguage = {},
+            onSelectTargetLanguage = {},
+            onSwapLanguages = {},
             onDownloadModel = {},
             onSelectOutputMode = {},
             onRequestAudioPermission = {},
@@ -972,8 +1062,9 @@ private fun SubFlowScreenDarkActivePreview() {
         SubFlowScreen(
             uiState = SubFlowUiState(
                 isServiceRunning = true,
-                serviceDetailMessage = "Escuchando (Italiano (Italiano) → Español)",
-                selectedLanguage = SupportedSourceLanguage.ITALIAN,
+                serviceDetailMessage = "Escuchando (Español → Italiano)",
+                sourceLanguage = SupportedLanguage.SPANISH,
+                targetLanguage = SupportedLanguage.ITALIAN,
                 outputMode = OutputMode.SUBTITLES_AND_VOICE,
                 hasAudioPermission = true,
                 needsNotificationPermission = true,
@@ -983,7 +1074,9 @@ private fun SubFlowScreenDarkActivePreview() {
                 modelStatus = TranslationModelStatus.Ready
             ),
             onToggleService = {},
-            onSelectLanguage = {},
+            onSelectSourceLanguage = {},
+            onSelectTargetLanguage = {},
+            onSwapLanguages = {},
             onDownloadModel = {},
             onSelectOutputMode = {},
             onRequestAudioPermission = {},

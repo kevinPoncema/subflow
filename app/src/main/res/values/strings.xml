@@ -1,6 +1,6 @@
 <resources>
     <string name="app_name">SubFlow</string>
-    <string name="app_subtitle">Traducción local en tiempo real del audio interno del dispositivo hacia español con Whisper multilingüe.</string>
+    <string name="app_subtitle">Traducción local en tiempo real del audio interno entre cualquiera de los idiomas disponibles con Whisper multilingüe.</string>
 
     <string name="tile_label">SubFlow Traductor</string>
     <string name="tile_subtitle_active">Traduciendo audio</string>
@@ -9,7 +9,7 @@
     <string name="notification_channel_name">Traducción en tiempo real</string>
     <string name="notification_channel_description">Notificación persistente durante la captura y traducción de audio interno.</string>
     <string name="notification_title_running">SubFlow activo</string>
-    <string name="notification_text_running">Capturando y traduciendo audio interno a español…</string>
+    <string name="notification_text_running">Capturando y traduciendo audio interno en tiempo real…</string>
     <string name="notification_title_models_missing">Modelos ONNX no encontrados</string>
     <string name="notification_text_missing_assets_format">Faltan archivos en assets/: %1$s</string>
     <string name="notification_text_engine_error_format">Error en motor Whisper/VAD: %1$s</string>
@@ -24,16 +24,17 @@
     <string name="status_missing">Pendiente</string>
     <string name="status_not_required">No requerido</string>
 
-    <string name="section_language_model">Idioma y traductor offline (ML Kit)</string>
-    <string name="target_language_caption">Idioma de destino fijo: Español (es)</string>
-    <string name="hint_source_language">Idioma de origen</string>
+    <string name="section_language_model">Idiomas y traductor offline (ML Kit)</string>
+    <string name="hint_source_language">Origen</string>
+    <string name="hint_target_language">Destino</string>
+    <string name="action_swap_languages">Intercambiar idiomas</string>
+    <string name="label_selecting_source">Selecciona el idioma del audio original:</string>
+    <string name="label_selecting_target">Selecciona el idioma al que deseas traducir:</string>
     <string name="model_status_checking">Verificando paquete offline…</string>
-    <string name="model_status_ready_format">Paquete offline listo: %1$s → Español</string>
-    <string name="model_status_pending_format">Paquete pendiente de descarga: %1$s → Español</string>
-    <string name="model_status_downloading_format">Descargando paquete offline (%1$s → Español)…</string>
-    <string name="model_status_downloaded_format">Descarga completada: %1$s → Español listo sin conexión.</string>
+    <string name="model_status_ready_format">Paquete offline listo: %1$s → %2$s</string>
+    <string name="model_status_pending_format">Paquete pendiente de descarga: %1$s → %2$s</string>
+    <string name="model_status_downloading_format">Descargando paquete offline (%1$s → %2$s)…</string>
     <string name="model_status_error_format">Error al descargar el modelo: %1$s</string>
-    <string name="model_status_check_error_format">No se pudo verificar el estado del modelo: %1$s</string>
     <string name="action_download_model">Descargar paquete offline</string>
     <string name="action_model_verified">Paquete offline verificado</string>
     <string name="action_retry_download">Reintentar descarga</string>
@@ -42,14 +43,13 @@
     <string name="output_mode_subtitles_only">Solo subtítulos flotantes</string>
     <string name="output_mode_subtitles_only_desc">Ventana flotante arrastrable sobre cualquier app</string>
     <string name="output_mode_voice_dubbing_only">Solo doblaje por voz (TTS)</string>
-    <string name="output_mode_voice_dubbing_only_desc">Voz en español atenuando el audio original</string>
+    <string name="output_mode_voice_dubbing_only_desc">Voz en el idioma destino atenuando el audio original</string>
     <string name="output_mode_subtitles_and_voice">Subtítulos + Doblaje por voz</string>
-    <string name="output_mode_subtitles_and_voice_desc">Texto flotante y voz en español simultáneos</string>
+    <string name="output_mode_subtitles_and_voice_desc">Texto flotante y doblaje por voz simultáneos</string>
 
     <string name="badge_whisper_offline">Whisper Offline · 100% Local</string>
     <string name="badge_status_live">En vivo</string>
     <string name="badge_status_idle">En espera</string>
-    <string name="target_language_spanish_short">Español (ES)</string>
     <string name="permissions_ready_counter_format">%1$d/%2$d listos</string>
     <string name="permission_audio_desc">Necesario para capturar el audio interno del dispositivo</string>
     <string name="permission_notifications_desc">Muestra el estado y botón de parada en segundo plano</string>
@@ -57,10 +57,7 @@
     <string name="action_activate">Activar</string>
     <string name="quick_tile_title">Acceso rápido desde cualquier app</string>
 
-    <string name="service_status_running">Estado del servicio: Activo</string>
-    <string name="service_status_running_detail_format">Estado del servicio: Activo (%1$s)</string>
     <string name="service_status_stopped">Estado del servicio: Detenido</string>
-    <string name="service_status_stopped_detail_format">Estado del servicio: Detenido (%1$s)</string>
     <string name="action_start_translation">Iniciar traducción ahora</string>
     <string name="action_stop_translation">Detener traducción</string>
 
@@ -78,7 +75,7 @@
     <string name="subtitle_missing_detail_format">Faltan: %1$s</string>
     <string name="subtitle_engine_error">Error al inicializar Whisper o Silero VAD</string>
     <string name="service_detail_starting">Iniciando captura…</string>
-    <string name="service_detail_listening_format">Escuchando (%1$s → Español)</string>
+    <string name="service_detail_listening_format">Escuchando (%1$s → %2$s)</string>
     <string name="service_detail_missing_projection">Permiso de captura no recibido</string>
     <string name="service_detail_missing_audio_permission">Falta permiso de audio</string>
     <string name="service_detail_projection_error">Error al iniciar MediaProjection</string>

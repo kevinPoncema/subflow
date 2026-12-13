@@ -53,6 +53,10 @@ class TranslationTileService : TileService() {
                     preferencesRepository.sourceLanguage.mlKitCode
                 )
                 putExtra(
+                    PipelineConfig.EXTRA_TARGET_LANG,
+                    preferencesRepository.targetLanguage.mlKitCode
+                )
+                putExtra(
                     PipelineConfig.EXTRA_OUTPUT_MODE,
                     preferencesRepository.outputMode.name
                 )

@@ -8,12 +8,16 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import com.example.subflow.config.PipelineConfig
+import com.example.subflow.config.SupportedLanguage
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
-class SpanishVoiceSpeaker(context: Context) {
+class VoiceSpeaker(
+    context: Context,
+    initialLanguage: SupportedLanguage
+) {
 
     private val appContext: Context = context.applicationContext
     private val audioManager: AudioManager =
@@ -21,8 +25,9 @@ class SpanishVoiceSpeaker(context: Context) {
 
     private val isReady = AtomicBoolean(false)
     private val isReleased = AtomicBoolean(false)
+    private val currentLanguage = AtomicReference(initialLanguage)
     private val utteranceCounter = AtomicInteger(0)
-    private val activeUtteranceId = AtomicReference<String?>(null)
+    private val pendingUtterances = AtomicInteger(0)
 
     private val speechAudioAttributes: AudioAttributes = AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_ASSISTANT)
@@ -51,57 +56,49 @@ class SpanishVoiceSpeaker(context: Context) {
                 return@TextToSpeech
             }
             if (status == TextToSpeech.SUCCESS) {
-                configureEngine()
+                configureEngine(currentLanguage.get())
             } else {
                 Log.e(TAG, "Fallo al inicializar TextToSpeech (status=$status)")
             }
         }
     }
 
-    private fun configureEngine() {
+    private fun configureEngine(language: SupportedLanguage) {
         val tts = textToSpeech ?: return
         tts.setAudioAttributes(speechAudioAttributes)
-
-        var langResult = tts.setLanguage(Locale.forLanguageTag(PipelineConfig.TTS_PRIMARY_LOCALE_TAG))
-        if (langResult == TextToSpeech.LANG_MISSING_DATA ||
-            langResult == TextToSpeech.LANG_NOT_SUPPORTED
-        ) {
-            langResult = tts.setLanguage(
-                Locale.forLanguageTag(PipelineConfig.TTS_FALLBACK_LOCALE_TAG)
-            )
-        }
-
-        if (langResult == TextToSpeech.LANG_MISSING_DATA ||
-            langResult == TextToSpeech.LANG_NOT_SUPPORTED
-        ) {
-            Log.w(TAG, "Idioma español no instalado en el motor TTS del dispositivo.")
-        }
-
+        applyLanguageLocale(tts, language)
         tts.setSpeechRate(PipelineConfig.TTS_SPEECH_RATE)
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) = Unit
 
             override fun onDone(utteranceId: String?) {
-                releaseFocusIfLatest(utteranceId)
+                onUtteranceFinished()
             }
 
             @Deprecated("Deprecated in Java")
             override fun onError(utteranceId: String?) {
-                releaseFocusIfLatest(utteranceId)
+                onUtteranceFinished()
             }
 
             override fun onError(utteranceId: String?, errorCode: Int) {
                 Log.w(TAG, "Error TTS en utteranceId=$utteranceId, errorCode=$errorCode")
-                releaseFocusIfLatest(utteranceId)
+                onUtteranceFinished()
             }
 
             override fun onStop(utteranceId: String?, interrupted: Boolean) {
                 if (!interrupted) {
-                    releaseFocusIfLatest(utteranceId)
+                    onUtteranceFinished()
                 }
             }
         })
         isReady.set(true)
+    }
+
+    fun updateLanguage(language: SupportedLanguage) {
+        currentLanguage.set(language)
+        if (isReady.get() && !isReleased.get()) {
+            textToSpeech?.let { applyLanguageLocale(it, language) }
+        }
     }
 
     fun speak(text: String) {
@@ -114,13 +111,24 @@ class SpanishVoiceSpeaker(context: Context) {
             Log.w(TAG, "AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK no concedido ($focusResult)")
         }
 
+        val queueMode = if (pendingUtterances.get() >= PipelineConfig.TTS_MAX_QUEUED_UTTERANCES) {
+            pendingUtterances.set(1)
+            TextToSpeech.QUEUE_FLUSH
+        } else {
+            pendingUtterances.incrementAndGet()
+            TextToSpeech.QUEUE_ADD
+        }
+
         val utteranceId = "${PipelineConfig.TTS_UTTERANCE_PREFIX}${utteranceCounter.incrementAndGet()}"
-        activeUtteranceId.set(utteranceId)
-        tts.speak(cleanText, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+        val speakResult = tts.speak(cleanText, queueMode, null, utteranceId)
+        if (speakResult == TextToSpeech.ERROR) {
+            Log.w(TAG, "TextToSpeech.speak devolvió ERROR para idioma=${currentLanguage.get().ttsLocaleTag}")
+            onUtteranceFinished()
+        }
     }
 
     fun stopSpeaking() {
-        activeUtteranceId.set(null)
+        pendingUtterances.set(0)
         textToSpeech?.stop()
         abandonAudioFocus()
     }
@@ -128,7 +136,7 @@ class SpanishVoiceSpeaker(context: Context) {
     fun release() {
         if (!isReleased.compareAndSet(false, true)) return
         isReady.set(false)
-        activeUtteranceId.set(null)
+        pendingUtterances.set(0)
         try {
             textToSpeech?.stop()
             textToSpeech?.shutdown()
@@ -140,8 +148,29 @@ class SpanishVoiceSpeaker(context: Context) {
         }
     }
 
-    private fun releaseFocusIfLatest(utteranceId: String?) {
-        if (utteranceId != null && activeUtteranceId.compareAndSet(utteranceId, null)) {
+    private fun applyLanguageLocale(tts: TextToSpeech, language: SupportedLanguage) {
+        var langResult = tts.setLanguage(Locale.forLanguageTag(language.ttsLocaleTag))
+        if (langResult == TextToSpeech.LANG_MISSING_DATA ||
+            langResult == TextToSpeech.LANG_NOT_SUPPORTED
+        ) {
+            langResult = tts.setLanguage(Locale.forLanguageTag(language.ttsFallbackLocaleTag))
+        }
+
+        if (langResult == TextToSpeech.LANG_MISSING_DATA ||
+            langResult == TextToSpeech.LANG_NOT_SUPPORTED
+        ) {
+            Log.w(
+                TAG,
+                "Idioma TTS no instalado para ${language.displayName} (${language.ttsLocaleTag})."
+            )
+        }
+    }
+
+    private fun onUtteranceFinished() {
+        val remaining = pendingUtterances.updateAndGet { current ->
+            (current - 1).coerceAtLeast(0)
+        }
+        if (remaining == 0) {
             abandonAudioFocus()
         }
     }
@@ -155,6 +184,6 @@ class SpanishVoiceSpeaker(context: Context) {
     }
 
     companion object {
-        private const val TAG = "SpanishVoiceSpeaker"
+        private const val TAG = "VoiceSpeaker"
     }
 }

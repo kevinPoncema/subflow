@@ -1,7 +1,5 @@
 package com.example.subflow.config
 
-import com.google.mlkit.nl.translate.TranslateLanguage
-
 object PipelineConfig {
 
     // Rutas de modelos en app/src/main/assets/
@@ -24,15 +22,16 @@ object PipelineConfig {
 
     val REQUIRED_ASSET_PATHS: List<String> = MODEL_ASSET_PATHS.values.toList()
 
-    // Parámetros de audio, VAD y segmentación
+    // Parámetros de audio, VAD y segmentación optimizados para baja latencia
     const val SAMPLE_RATE_HZ: Int = 16000
     const val VAD_WINDOW_SAMPLES: Int = 512
-    const val SILENCE_TIMEOUT_MS: Long = 350L
-    const val MAX_SEGMENT_DURATION_MS: Long = 4000L
-    const val MIN_SPEECH_DURATION_MS: Long = 250L
+    const val SILENCE_TIMEOUT_MS: Long = 250L
+    const val MAX_SEGMENT_DURATION_MS: Long = 2500L
+    const val MIN_SPEECH_DURATION_MS: Long = 200L
     const val VAD_THRESHOLD: Float = 0.5f
     const val VAD_THREADS: Int = 1
-    const val INFERENCE_THREADS: Int = 3
+    const val INFERENCE_THREADS: Int = 4
+    const val SEGMENT_QUEUE_CAPACITY: Int = 2
     const val PCM_NORMALIZATION_FACTOR: Float = 32768.0f
     const val NORMALIZED_AUDIO_MIN: Float = -1.0f
     const val NORMALIZED_AUDIO_MAX: Float = 1.0f
@@ -52,15 +51,13 @@ object PipelineConfig {
     val MAX_SEGMENT_DURATION_SECONDS: Float = MAX_SEGMENT_DURATION_MS / MILLIS_PER_SECOND.toFloat()
     val MIN_SPEECH_DURATION_SECONDS: Float = MIN_SPEECH_DURATION_MS / MILLIS_PER_SECOND.toFloat()
 
-    // Configuración de Whisper, ML Kit y TTS
+    // Configuración de Whisper y TTS
     const val WHISPER_TASK_TRANSCRIBE: String = "transcribe"
     const val DECODING_METHOD_GREEDY: String = "greedy_search"
     const val INFERENCE_PROVIDER: String = "cpu"
-    const val TARGET_ML_KIT_LANGUAGE: String = TranslateLanguage.SPANISH
-    const val TTS_PRIMARY_LOCALE_TAG: String = "es-ES"
-    const val TTS_FALLBACK_LOCALE_TAG: String = "es"
-    const val TTS_SPEECH_RATE: Float = 1.1f
+    const val TTS_SPEECH_RATE: Float = 1.15f
     const val TTS_UTTERANCE_PREFIX: String = "subflow_tts_"
+    const val TTS_MAX_QUEUED_UTTERANCES: Int = 2
 
     // Dimensiones del overlay flotante
     const val OVERLAY_INITIAL_BOTTOM_OFFSET_DP: Float = 72f
@@ -81,11 +78,13 @@ object PipelineConfig {
     const val EXTRA_RESULT_CODE: String = "com.example.subflow.extra.RESULT_CODE"
     const val EXTRA_RESULT_DATA: String = "com.example.subflow.extra.RESULT_DATA"
     const val EXTRA_SOURCE_LANG: String = "com.example.subflow.extra.SOURCE_LANG"
+    const val EXTRA_TARGET_LANG: String = "com.example.subflow.extra.TARGET_LANG"
     const val EXTRA_OUTPUT_MODE: String = "com.example.subflow.extra.OUTPUT_MODE"
 
     // SharedPreferences
     const val PREFS_FILE_NAME: String = "subflow_preferences"
     const val PREF_KEY_SOURCE_LANGUAGE: String = "source_language"
+    const val PREF_KEY_TARGET_LANGUAGE: String = "target_language"
     const val PREF_KEY_OUTPUT_MODE: String = "output_mode"
 
     // URI de ajustes de superposición
