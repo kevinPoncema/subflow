@@ -49,11 +49,11 @@ class InternalAudioCapturer(
             addAll(excludedUids)
         }
 
+        // addMatchingUsage actúa como allowlist estricta (excluye automáticamente USAGE_ASSISTANT / TTS),
+        // y Android prohíbe combinar addMatchingUsage con excludeUsage en el mismo Builder.
         val captureConfigBuilder = AudioPlaybackCaptureConfiguration.Builder(mediaProjection)
             .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
             .addMatchingUsage(AudioAttributes.USAGE_GAME)
-            .excludeUsage(AudioAttributes.USAGE_ASSISTANT)
-            .excludeUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
 
         for (uid in allExcludedUids) {
             captureConfigBuilder.excludeUid(uid)

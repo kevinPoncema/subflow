@@ -95,7 +95,7 @@ class ForegroundNotificationHelper(context: Context) {
 
     fun notifyEngineError(reason: String) {
         updateNotification(
-            title = appContext.getString(R.string.notification_title_models_missing),
+            title = appContext.getString(R.string.notification_title_engine_error),
             contentText = appContext.getString(R.string.notification_text_engine_error_format, reason)
         )
     }

@@ -14,6 +14,7 @@
     <string name="notification_text_missing_assets_format">Faltan archivos en assets/: %1$s</string>
     <string name="notification_title_whisper_not_downloaded">Modelo Whisper no descargado</string>
     <string name="notification_text_whisper_not_downloaded_format">Abre SubFlow y descarga primero el modelo «%1$s».</string>
+    <string name="notification_title_engine_error">Error en el motor de traducción</string>
     <string name="notification_text_engine_error_format">Error en motor Whisper/VAD: %1$s</string>
     <string name="notification_action_stop">Detener</string>
 
