@@ -16,6 +16,10 @@
 local.properties
 *.apk
 *.aab
+*.jks
+*.keystore
+keystore.properties
+/dist/
 
 # Modelos ONNX y vocabulario Whisper descargados localmente (~360 MB)
 # Consulta docs/models-setup.md para descargarlos y ubicarlos en app/src/main/assets/

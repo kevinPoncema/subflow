@@ -2,6 +2,11 @@
 
 **SubFlow** es una aplicación nativa de Android (Kotlin) para **traducir en tiempo real y 100% offline el audio interno del dispositivo entre cualquiera de los idiomas disponibles**, mostrando subtítulos flotantes sobre otras aplicaciones y/o reproduciendo doblaje por voz con atenuación automática del volumen original.
 
+## Descargar última versión (APK)
+
+- **Descarga directa (Android 10+, `arm64-v8a`):** [GitHub Releases — Última versión](https://github.com/kevinPoncema/subflow/releases/latest)
+- Para actualizar sin desinstalar, usa siempre los APKs firmados publicados en **Releases** (ver flujo completo en [`docs/release-distribution.md`](docs/release-distribution.md)).
+
 ---
 
 ## ¿Qué hace la aplicación?
@@ -158,3 +163,4 @@ SubFlow/
 - [Arquitectura, concurrencia y optimización de latencia (`docs/architecture.md`)](docs/architecture.md)
 - [Guía de modelos Whisper, Silero VAD y ML Kit (`docs/models-setup.md`)](docs/models-setup.md)
 - [Permisos, compatibilidad y solución de problemas (`docs/permissions-and-troubleshooting.md`)](docs/permissions-and-troubleshooting.md)
+- [Distribución de APKs firmados vía rama `deploy` y GitHub Releases (`docs/release-distribution.md`)](docs/release-distribution.md)
