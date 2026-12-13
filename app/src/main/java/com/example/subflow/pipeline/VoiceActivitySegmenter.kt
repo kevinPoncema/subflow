@@ -7,6 +7,7 @@ import com.k2fsa.sherpa.onnx.SileroVadModelConfig
 import com.k2fsa.sherpa.onnx.Vad
 import com.k2fsa.sherpa.onnx.VadModelConfig
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.sqrt
 
 class VoiceActivitySegmenter(
     assetManager: AssetManager
@@ -31,8 +32,14 @@ class VoiceActivitySegmenter(
         )
     )
 
+    // Buffer circular pre-roll (~160 ms) para conservar el ataque inicial de cada frase.
+    private val preRollRing = Array(PipelineConfig.PRE_ROLL_CHUNKS) { FloatArray(0) }
+    private var preRollWriteIndex = 0
+    private var preRollCount = 0
+
     private var segmentBuffer = FloatArray(
-        PipelineConfig.MAX_SEGMENT_SAMPLES + PipelineConfig.VAD_WINDOW_SAMPLES
+        PipelineConfig.MAX_SEGMENT_SAMPLES +
+            (PipelineConfig.PRE_ROLL_CHUNKS + 1) * PipelineConfig.VAD_WINDOW_SAMPLES
     )
     private var segmentLength = 0
     private var voicedSamples = 0
@@ -44,7 +51,7 @@ class VoiceActivitySegmenter(
         vad.acceptWaveform(chunk)
         val speechActive = vad.isSpeechDetected()
 
-        // Drenar segmentos internos de Silero VAD para evitar crecimiento de cola nativa.
+        // Drenar segmentos internos de Silero VAD para evitar crecimiento de memoria nativa.
         var vadFinalizedSegment: FloatArray? = null
         while (!vad.empty()) {
             val popped = vad.front()
@@ -55,6 +62,9 @@ class VoiceActivitySegmenter(
         }
 
         if (speechActive) {
+            if (segmentLength == 0) {
+                flushPreRollIntoSegment()
+            }
             appendToBuffer(chunk)
             voicedSamples += chunk.size
             trailingSilenceSamples = 0
@@ -77,8 +87,11 @@ class VoiceActivitySegmenter(
             return null
         }
 
+        pushPreRoll(chunk)
+
         if (vadFinalizedSegment != null &&
-            vadFinalizedSegment.size >= PipelineConfig.MIN_SEGMENT_SAMPLES
+            vadFinalizedSegment.size >= PipelineConfig.MIN_SEGMENT_SAMPLES &&
+            hasSufficientEnergy(vadFinalizedSegment, vadFinalizedSegment.size)
         ) {
             return vadFinalizedSegment
         }
@@ -94,11 +107,37 @@ class VoiceActivitySegmenter(
     override fun release() {
         if (!isReleased.compareAndSet(false, true)) return
         resetAccumulator()
+        clearPreRoll()
         try {
             vad.release()
         } catch (e: Exception) {
             Log.w(TAG, "Error liberando Silero VAD", e)
         }
+    }
+
+    private fun pushPreRoll(chunk: FloatArray) {
+        preRollRing[preRollWriteIndex] = chunk.copyOf()
+        preRollWriteIndex = (preRollWriteIndex + 1) % preRollRing.size
+        if (preRollCount < preRollRing.size) {
+            preRollCount++
+        }
+    }
+
+    private fun flushPreRollIntoSegment() {
+        if (preRollCount == 0) return
+        val startIndex = (preRollWriteIndex - preRollCount + preRollRing.size) % preRollRing.size
+        for (i in 0 until preRollCount) {
+            val frame = preRollRing[(startIndex + i) % preRollRing.size]
+            if (frame.isNotEmpty()) {
+                appendToBuffer(frame)
+            }
+        }
+        clearPreRoll()
+    }
+
+    private fun clearPreRoll() {
+        preRollWriteIndex = 0
+        preRollCount = 0
     }
 
     private fun appendToBuffer(chunk: FloatArray) {
@@ -112,13 +151,27 @@ class VoiceActivitySegmenter(
     }
 
     private fun consumeAccumulatedSegment(): FloatArray? {
-        val result = if (voicedSamples >= PipelineConfig.MIN_SEGMENT_SAMPLES && segmentLength > 0) {
+        val result = if (voicedSamples >= PipelineConfig.MIN_SEGMENT_SAMPLES &&
+            segmentLength > 0 &&
+            hasSufficientEnergy(segmentBuffer, segmentLength)
+        ) {
             segmentBuffer.copyOf(segmentLength)
         } else {
             null
         }
         resetAccumulator()
         return result
+    }
+
+    private fun hasSufficientEnergy(samples: FloatArray, length: Int): Boolean {
+        if (length <= 0) return false
+        var sumSquares = 0.0
+        for (i in 0 until length) {
+            val v = samples[i]
+            sumSquares += v * v
+        }
+        val rms = sqrt(sumSquares / length).toFloat()
+        return rms >= PipelineConfig.MIN_SEGMENT_RMS_ENERGY
     }
 
     private fun resetAccumulator() {

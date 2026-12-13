@@ -12,15 +12,19 @@ import android.os.Process
 import android.util.Log
 import com.example.subflow.config.PipelineConfig
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.sqrt
 
 class InternalAudioCapturer(
     private val mediaProjection: MediaProjection,
+    private val excludedUids: Set<Int> = emptySet(),
+    private val isDuckingActive: () -> Boolean = { false },
     private val onProjectionStopped: () -> Unit
 ) : AudioChunkSource {
 
     private val isActive = AtomicBoolean(false)
     private val isReleased = AtomicBoolean(false)
     private val pcmBuffer = ShortArray(PipelineConfig.VAD_WINDOW_SAMPLES)
+    private val reusableFloatBuffer = FloatArray(PipelineConfig.VAD_WINDOW_SAMPLES)
 
     private var audioRecord: AudioRecord? = null
     private var projectionCallback: MediaProjection.Callback? = null
@@ -40,11 +44,21 @@ class InternalAudioCapturer(
         projectionCallback = callback
         mediaProjection.registerCallback(callback, Handler(Looper.getMainLooper()))
 
-        val captureConfig = AudioPlaybackCaptureConfiguration.Builder(mediaProjection)
+        val allExcludedUids = buildSet {
+            add(Process.myUid())
+            addAll(excludedUids)
+        }
+
+        val captureConfigBuilder = AudioPlaybackCaptureConfiguration.Builder(mediaProjection)
             .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
             .addMatchingUsage(AudioAttributes.USAGE_GAME)
-            .excludeUid(Process.myUid())
-            .build()
+            .excludeUsage(AudioAttributes.USAGE_ASSISTANT)
+            .excludeUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
+
+        for (uid in allExcludedUids) {
+            captureConfigBuilder.excludeUid(uid)
+        }
+        val captureConfig = captureConfigBuilder.build()
 
         val audioFormat = AudioFormat.Builder()
             .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
@@ -83,7 +97,7 @@ class InternalAudioCapturer(
         isActive.set(true)
         Log.i(
             TAG,
-            "AudioRecord iniciado (${PipelineConfig.SAMPLE_RATE_HZ}Hz, MONO, PCM_16BIT, buffer=$bufferSizeBytes B)."
+            "AudioRecord iniciado (${PipelineConfig.SAMPLE_RATE_HZ}Hz, MONO, buffer=$bufferSizeBytes B, excludedUids=${allExcludedUids.size})."
         )
     }
 
@@ -99,15 +113,43 @@ class InternalAudioCapturer(
                 Log.w(TAG, "AudioRecord.read devolvió código=$samplesRead; finalizando lectura.")
                 return null
             }
-            return FloatArray(0)
+            return EMPTY_CHUNK
         }
 
-        val factor = PipelineConfig.PCM_NORMALIZATION_FACTOR
+        val target = if (samplesRead == reusableFloatBuffer.size) {
+            reusableFloatBuffer
+        } else {
+            FloatArray(samplesRead)
+        }
+
+        val invFactor = 1.0f / PipelineConfig.PCM_NORMALIZATION_FACTOR
         val minVal = PipelineConfig.NORMALIZED_AUDIO_MIN
         val maxVal = PipelineConfig.NORMALIZED_AUDIO_MAX
-        return FloatArray(samplesRead) { index ->
-            (pcmBuffer[index] / factor).coerceIn(minVal, maxVal)
+        var sumSquares = 0.0
+
+        for (index in 0 until samplesRead) {
+            val normalized = (pcmBuffer[index] * invFactor).coerceIn(minVal, maxVal)
+            target[index] = normalized
+            sumSquares += normalized * normalized
         }
+
+        // Mientras el TTS está hablando con AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK, el sistema atenúa el
+        // audio del video original (~20%). Compensamos suavemente la ganancia para que Silero VAD y
+        // Whisper sigan captando nítidamente la siguiente frase del video sin cortes.
+        if (isDuckingActive()) {
+            val rms = sqrt(sumSquares / samplesRead).toFloat()
+            if (rms > PipelineConfig.DUCKING_NOISE_FLOOR_RMS &&
+                rms < PipelineConfig.DUCKING_TARGET_RMS
+            ) {
+                val gain = (PipelineConfig.DUCKING_TARGET_RMS / rms)
+                    .coerceIn(1.0f, PipelineConfig.DUCKING_MAX_GAIN_COMPENSATION)
+                for (index in 0 until samplesRead) {
+                    target[index] = (target[index] * gain).coerceIn(minVal, maxVal)
+                }
+            }
+        }
+
+        return target
     }
 
     override fun stop() {
@@ -154,5 +196,6 @@ class InternalAudioCapturer(
 
     companion object {
         private const val TAG = "InternalAudioCapturer"
+        private val EMPTY_CHUNK = FloatArray(0)
     }
 }

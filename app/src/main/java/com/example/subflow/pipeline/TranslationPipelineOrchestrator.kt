@@ -1,5 +1,6 @@
 package com.example.subflow.pipeline
 
+import android.os.Process
 import android.util.Log
 import com.example.subflow.config.OutputMode
 import com.example.subflow.config.PipelineConfig
@@ -36,6 +37,10 @@ class TranslationPipelineOrchestrator(
                 capacity = PipelineConfig.SEGMENT_QUEUE_CAPACITY,
                 onBufferOverflow = BufferOverflow.DROP_OLDEST
             )
+            val recognizedTextChannel = Channel<String>(
+                capacity = PipelineConfig.RECOGNIZED_TEXT_QUEUE_CAPACITY,
+                onBufferOverflow = BufferOverflow.DROP_OLDEST
+            )
 
             try {
                 outputDispatcher.onPipelineStarted(initialStatusText)
@@ -46,8 +51,10 @@ class TranslationPipelineOrchestrator(
                 }
 
                 coroutineScope {
-                    // Productor en Dispatchers.IO: captura audio y segmenta con Silero VAD sin bloquearse por Whisper.
+                    // Etapa 1 (Dispatchers.IO, prioridad de audio): captura PCM + Silero VAD sin bloqueos.
                     launch(Dispatchers.IO) {
+                        val previousPriority = safeGetThreadPriority()
+                        safeSetThreadPriority(Process.THREAD_PRIORITY_AUDIO)
                         try {
                             audioChunkSource.start()
                             while (isActive && !isStopped.get()) {
@@ -64,17 +71,34 @@ class TranslationPipelineOrchestrator(
                                 }
                             }
                         } finally {
+                            safeSetThreadPriority(previousPriority)
                             segmentChannel.close()
                         }
                     }
 
-                    // Consumidor en Dispatchers.Default: ejecuta Whisper STT -> ML Kit Translate -> Salida.
+                    // Etapa 2 (Dispatchers.Default, prioridad favorable): Whisper STT dedicado sin esperar a ML Kit.
                     launch(Dispatchers.Default) {
-                        for (segment in segmentChannel) {
-                            if (!isActive || isStopped.get()) break
+                        val previousPriority = safeGetThreadPriority()
+                        safeSetThreadPriority(Process.THREAD_PRIORITY_MORE_FAVORABLE)
+                        try {
+                            for (segment in segmentChannel) {
+                                if (!isActive || isStopped.get()) break
 
-                            val recognizedText = transcribeSegment(segment)
-                            if (recognizedText.isBlank()) continue
+                                val recognizedText = transcribeSegment(segment)
+                                if (recognizedText.isBlank()) continue
+
+                                recognizedTextChannel.trySend(recognizedText)
+                            }
+                        } finally {
+                            safeSetThreadPriority(previousPriority)
+                            recognizedTextChannel.close()
+                        }
+                    }
+
+                    // Etapa 3 (Dispatchers.Default): Traducción ML Kit + salida (subtítulos y TTS) en paralelo con Whisper.
+                    launch(Dispatchers.Default) {
+                        for (recognizedText in recognizedTextChannel) {
+                            if (!isActive || isStopped.get()) break
 
                             val translatedText = translateText(recognizedText)
                             if (translatedText.isBlank()) continue
@@ -95,6 +119,7 @@ class TranslationPipelineOrchestrator(
                 onPipelineError(t)
             } finally {
                 segmentChannel.close()
+                recognizedTextChannel.close()
                 releaseResourcesInReverseOrder()
             }
         }
@@ -153,6 +178,22 @@ class TranslationPipelineOrchestrator(
         safelyRelease("SpeechTranscriber") { speechTranscriber.release() }
         safelyRelease("SpeechSegmenter") { speechSegmenter.release() }
         safelyRelease("AudioChunkSource") { audioChunkSource.release() }
+    }
+
+    private fun safeGetThreadPriority(): Int {
+        return try {
+            Process.getThreadPriority(Process.myTid())
+        } catch (_: Exception) {
+            Process.THREAD_PRIORITY_DEFAULT
+        }
+    }
+
+    private fun safeSetThreadPriority(priority: Int) {
+        try {
+            Process.setThreadPriority(priority)
+        } catch (_: Exception) {
+            // Ignorar si el sistema restringe cambios de prioridad en algún dispositivo.
+        }
     }
 
     private inline fun safelyRelease(componentName: String, action: () -> Unit) {
