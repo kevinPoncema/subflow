@@ -30,12 +30,18 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Balance
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.RecordVoiceOver
@@ -56,8 +62,10 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -82,8 +90,10 @@ import androidx.compose.ui.unit.dp
 import com.example.subflow.R
 import com.example.subflow.config.OutputMode
 import com.example.subflow.config.SupportedLanguage
+import com.example.subflow.config.WhisperModelProfile
 import com.example.subflow.ui.theme.SubFlowPalette
 import com.example.subflow.ui.theme.SubFlowTheme
+import kotlin.math.roundToInt
 
 private enum class ActiveLanguageSlot {
     SOURCE,
@@ -94,6 +104,10 @@ private enum class ActiveLanguageSlot {
 fun SubFlowScreen(
     uiState: SubFlowUiState,
     onToggleService: () -> Unit,
+    onSelectWhisperProfile: (WhisperModelProfile) -> Unit,
+    onDownloadWhisperModel: (WhisperModelProfile) -> Unit,
+    onCancelWhisperDownload: () -> Unit,
+    onDeleteWhisperModel: (WhisperModelProfile) -> Unit,
     onSelectSourceLanguage: (SupportedLanguage) -> Unit,
     onSelectTargetLanguage: (SupportedLanguage) -> Unit,
     onSwapLanguages: () -> Unit,
@@ -118,10 +132,20 @@ fun SubFlowScreen(
         ) {
             item(key = "hero") {
                 HeroControlCard(
-                    isRunning = uiState.isServiceRunning,
-                    statusDetail = uiState.serviceDetailMessage,
-                    missingOnnxAssets = uiState.missingOnnxAssets,
+                    uiState = uiState,
                     onToggleService = onToggleService
+                )
+            }
+
+            item(key = "whisper_model") {
+                WhisperModelCard(
+                    selectedProfile = uiState.selectedWhisperProfile,
+                    downloadedProfiles = uiState.downloadedWhisperProfiles,
+                    downloadState = uiState.whisperDownloadState,
+                    onSelectProfile = onSelectWhisperProfile,
+                    onDownloadProfile = onDownloadWhisperModel,
+                    onCancelDownload = onCancelWhisperDownload,
+                    onDeleteProfile = onDeleteWhisperModel
                 )
             }
 
@@ -162,11 +186,10 @@ fun SubFlowScreen(
 
 @Composable
 private fun HeroControlCard(
-    isRunning: Boolean,
-    statusDetail: String?,
-    missingOnnxAssets: List<String>,
+    uiState: SubFlowUiState,
     onToggleService: () -> Unit
 ) {
+    val isRunning = uiState.isServiceRunning
     val gradientStart by animateColorAsState(
         targetValue = if (isRunning) Color(0xFF0E6B5E) else SubFlowPalette.IndigoDeep,
         animationSpec = tween(durationMillis = 400),
@@ -188,6 +211,9 @@ private fun HeroControlCard(
         ),
         label = "liveDotAlpha"
     )
+
+    val selectedProfileTitle = whisperProfileTitle(uiState.selectedWhisperProfile)
+    val modelsReady = uiState.missingBundledAssets.isEmpty() && uiState.isSelectedWhisperReady
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -284,13 +310,12 @@ private fun HeroControlCard(
                 }
 
                 Text(
-                    text = statusDetail?.takeIf { it.isNotBlank() }
+                    text = uiState.serviceDetailMessage?.takeIf { it.isNotBlank() }
                         ?: stringResource(R.string.app_subtitle),
                     style = MaterialTheme.typography.bodyMedium,
                     color = Color.White.copy(alpha = 0.88f)
                 )
 
-                val modelsReady = missingOnnxAssets.isEmpty()
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = if (modelsReady) {
@@ -329,12 +354,20 @@ private fun HeroControlCard(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = if (modelsReady) {
-                                stringResource(R.string.onnx_models_ready)
-                            } else {
-                                stringResource(
+                            text = when {
+                                uiState.missingBundledAssets.isNotEmpty() -> stringResource(
                                     R.string.onnx_models_missing_format,
-                                    missingOnnxAssets.joinToString(", ")
+                                    uiState.missingBundledAssets.joinToString(", ")
+                                )
+
+                                uiState.isSelectedWhisperReady -> stringResource(
+                                    R.string.hero_whisper_ready_format,
+                                    selectedProfileTitle
+                                )
+
+                                else -> stringResource(
+                                    R.string.hero_whisper_pending_format,
+                                    selectedProfileTitle
                                 )
                             },
                             style = MaterialTheme.typography.bodySmall,
@@ -385,6 +418,277 @@ private fun HeroControlCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun WhisperModelCard(
+    selectedProfile: WhisperModelProfile,
+    downloadedProfiles: Set<WhisperModelProfile>,
+    downloadState: WhisperDownloadState,
+    onSelectProfile: (WhisperModelProfile) -> Unit,
+    onDownloadProfile: (WhisperModelProfile) -> Unit,
+    onCancelDownload: () -> Unit,
+    onDeleteProfile: (WhisperModelProfile) -> Unit
+) {
+    val isDownloadingAny = downloadState is WhisperDownloadState.Downloading
+    val isSelectedDownloaded = selectedProfile in downloadedProfiles
+
+    SectionCard(
+        icon = Icons.Rounded.Memory,
+        title = stringResource(R.string.section_whisper_model)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            WhisperModelProfile.entries.forEach { profile ->
+                val isDownloaded = profile in downloadedProfiles
+                val isSelected = profile == selectedProfile
+                val icon = when (profile) {
+                    WhisperModelProfile.LOW_LATENCY -> Icons.Rounded.Bolt
+                    WhisperModelProfile.BALANCED -> Icons.Rounded.Balance
+                    WhisperModelProfile.HIGH_ACCURACY -> Icons.Rounded.AutoAwesome
+                }
+
+                WhisperProfileOptionTile(
+                    icon = icon,
+                    title = whisperProfileTitle(profile),
+                    description = whisperProfileDescription(profile),
+                    selected = isSelected,
+                    isDownloaded = isDownloaded,
+                    canDelete = isDownloaded && !isDownloadingAny,
+                    onClick = { onSelectProfile(profile) },
+                    onDeleteClick = { onDeleteProfile(profile) }
+                )
+            }
+        }
+
+        when (downloadState) {
+            is WhisperDownloadState.Downloading -> {
+                val percent = (downloadState.fraction * 100f).roundToInt()
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(
+                            R.string.whisper_downloading_format,
+                            downloadState.currentFileLabel,
+                            percent,
+                            downloadState.downloadedMb,
+                            downloadState.totalMb
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Medium
+                    )
+                    LinearProgressIndicator(
+                        progress = { downloadState.fraction },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                    )
+                    OutlinedButton(
+                        onClick = onCancelDownload,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.action_cancel_download),
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                }
+            }
+
+            is WhisperDownloadState.Error -> {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ErrorOutline,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = stringResource(
+                            R.string.whisper_download_error_format,
+                            downloadState.message
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+
+            WhisperDownloadState.Idle -> Unit
+        }
+
+        if (!isDownloadingAny && !isSelectedDownloaded) {
+            FilledTonalButton(
+                onClick = { onDownloadProfile(selectedProfile) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(46.dp),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.CloudDownload,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = stringResource(
+                        R.string.action_download_whisper_format,
+                        selectedProfile.approxSizeMb
+                    ),
+                    style = MaterialTheme.typography.labelLarge
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun WhisperProfileOptionTile(
+    icon: ImageVector,
+    title: String,
+    description: String,
+    selected: Boolean,
+    isDownloaded: Boolean,
+    canDelete: Boolean,
+    onClick: () -> Unit,
+    onDeleteClick: () -> Unit
+) {
+    val containerColor by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+        },
+        label = "whisperTileBg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.outlineVariant
+        },
+        label = "whisperTileBorder"
+    )
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(16.dp),
+        color = containerColor,
+        border = BorderStroke(width = if (selected) 1.5.dp else 1.dp, color = borderColor)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = if (selected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.surface
+                },
+                modifier = Modifier.size(38.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = if (selected) {
+                            MaterialTheme.colorScheme.onPrimary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            if (isDownloaded) {
+                StatusPill(
+                    text = stringResource(R.string.whisper_status_downloaded),
+                    containerColor = SubFlowPalette.EmeraldActive.copy(alpha = 0.14f),
+                    contentColor = SubFlowPalette.EmeraldActive
+                )
+                if (canDelete) {
+                    IconButton(
+                        onClick = onDeleteClick,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = stringResource(R.string.action_delete_whisper_model),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            } else {
+                StatusPill(
+                    text = stringResource(R.string.whisper_status_not_downloaded),
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun whisperProfileTitle(profile: WhisperModelProfile): String {
+    return when (profile) {
+        WhisperModelProfile.LOW_LATENCY -> stringResource(R.string.whisper_profile_low_latency_title)
+        WhisperModelProfile.BALANCED -> stringResource(R.string.whisper_profile_balanced_title)
+        WhisperModelProfile.HIGH_ACCURACY -> stringResource(R.string.whisper_profile_high_accuracy_title)
+    }
+}
+
+@Composable
+private fun whisperProfileDescription(profile: WhisperModelProfile): String {
+    return when (profile) {
+        WhisperModelProfile.LOW_LATENCY -> stringResource(
+            R.string.whisper_profile_low_latency_desc,
+            profile.approxSizeMb
+        )
+
+        WhisperModelProfile.BALANCED -> stringResource(
+            R.string.whisper_profile_balanced_desc,
+            profile.approxSizeMb
+        )
+
+        WhisperModelProfile.HIGH_ACCURACY -> stringResource(
+            R.string.whisper_profile_high_accuracy_desc,
+            profile.approxSizeMb
+        )
     }
 }
 
@@ -1035,14 +1339,20 @@ private fun SubFlowScreenLightPreview() {
                 sourceLanguage = SupportedLanguage.ENGLISH,
                 targetLanguage = SupportedLanguage.SPANISH,
                 outputMode = OutputMode.SUBTITLES_ONLY,
+                selectedWhisperProfile = WhisperModelProfile.LOW_LATENCY,
+                downloadedWhisperProfiles = setOf(WhisperModelProfile.LOW_LATENCY),
                 hasAudioPermission = true,
                 needsNotificationPermission = true,
                 hasNotificationPermission = true,
                 hasOverlayPermission = false,
-                missingOnnxAssets = emptyList(),
+                missingBundledAssets = emptyList(),
                 modelStatus = TranslationModelStatus.Ready
             ),
             onToggleService = {},
+            onSelectWhisperProfile = {},
+            onDownloadWhisperModel = {},
+            onCancelWhisperDownload = {},
+            onDeleteWhisperModel = {},
             onSelectSourceLanguage = {},
             onSelectTargetLanguage = {},
             onSwapLanguages = {},
@@ -1055,7 +1365,7 @@ private fun SubFlowScreenLightPreview() {
     }
 }
 
-@Preview(name = "SubFlow Dark Active", showSystemUi = true)
+@Preview(name = "SubFlow Dark Downloading", showSystemUi = true)
 @Composable
 private fun SubFlowScreenDarkActivePreview() {
     SubFlowTheme(darkTheme = true) {
@@ -1066,14 +1376,27 @@ private fun SubFlowScreenDarkActivePreview() {
                 sourceLanguage = SupportedLanguage.SPANISH,
                 targetLanguage = SupportedLanguage.ITALIAN,
                 outputMode = OutputMode.SUBTITLES_AND_VOICE,
+                selectedWhisperProfile = WhisperModelProfile.HIGH_ACCURACY,
+                downloadedWhisperProfiles = setOf(WhisperModelProfile.LOW_LATENCY),
+                whisperDownloadState = WhisperDownloadState.Downloading(
+                    profile = WhisperModelProfile.HIGH_ACCURACY,
+                    fraction = 0.45f,
+                    downloadedMb = 161,
+                    totalMb = 358,
+                    currentFileLabel = "decoder.onnx"
+                ),
                 hasAudioPermission = true,
                 needsNotificationPermission = true,
                 hasNotificationPermission = true,
                 hasOverlayPermission = true,
-                missingOnnxAssets = emptyList(),
+                missingBundledAssets = emptyList(),
                 modelStatus = TranslationModelStatus.Ready
             ),
             onToggleService = {},
+            onSelectWhisperProfile = {},
+            onDownloadWhisperModel = {},
+            onCancelWhisperDownload = {},
+            onDeleteWhisperModel = {},
             onSelectSourceLanguage = {},
             onSelectTargetLanguage = {},
             onSwapLanguages = {},

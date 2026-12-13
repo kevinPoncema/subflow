@@ -19,18 +19,23 @@ import com.example.subflow.config.OutputMode
 import com.example.subflow.config.PipelineConfig
 import com.example.subflow.config.SupportedLanguage
 import com.example.subflow.config.TranslationPreferencesRepository
+import com.example.subflow.config.WhisperModelProfile
 import com.example.subflow.pipeline.ForegroundNotificationHelper
+import com.example.subflow.pipeline.WhisperModelManager
 import com.example.subflow.ui.SubFlowScreen
 import com.example.subflow.ui.SubFlowUiState
 import com.example.subflow.ui.TranslationModelStatus
+import com.example.subflow.ui.WhisperDownloadState
 import com.example.subflow.ui.theme.SubFlowTheme
 import com.google.mlkit.common.model.DownloadConditions
 import com.google.mlkit.common.model.RemoteModelManager
 import com.google.mlkit.nl.translate.TranslateRemoteModel
 import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.TranslatorOptions
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,8 +46,11 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
 
     private lateinit var preferencesRepository: TranslationPreferencesRepository
+    private lateinit var whisperModelManager: WhisperModelManager
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val uiState = MutableStateFlow(SubFlowUiState())
+
+    private var whisperDownloadJob: Job? = null
 
     private val audioPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -74,11 +82,14 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         preferencesRepository = TranslationPreferencesRepository(this)
+        whisperModelManager = WhisperModelManager(this)
         uiState.update { state ->
             state.copy(
                 sourceLanguage = preferencesRepository.sourceLanguage,
                 targetLanguage = preferencesRepository.targetLanguage,
                 outputMode = preferencesRepository.outputMode,
+                selectedWhisperProfile = preferencesRepository.whisperModelProfile,
+                downloadedWhisperProfiles = whisperModelManager.getDownloadedProfiles(),
                 needsNotificationPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
             )
         }
@@ -90,6 +101,10 @@ class MainActivity : ComponentActivity() {
                 SubFlowScreen(
                     uiState = state,
                     onToggleService = ::toggleTranslationService,
+                    onSelectWhisperProfile = ::selectWhisperProfile,
+                    onDownloadWhisperModel = ::downloadWhisperModel,
+                    onCancelWhisperDownload = ::cancelWhisperDownload,
+                    onDeleteWhisperModel = ::deleteWhisperModel,
                     onSelectSourceLanguage = ::selectSourceLanguage,
                     onSelectTargetLanguage = ::selectTargetLanguage,
                     onSwapLanguages = ::swapLanguages,
@@ -114,11 +129,12 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         refreshPermissionState()
-        refreshOnnxAssetsState()
+        refreshLocalModelsState()
         checkOfflineModelStatus()
     }
 
     override fun onDestroy() {
+        whisperDownloadJob?.cancel()
         uiScope.cancel()
         super.onDestroy()
     }
@@ -155,6 +171,16 @@ class MainActivity : ComponentActivity() {
             return
         }
 
+        val selectedProfile = preferencesRepository.whisperModelProfile
+        if (!whisperModelManager.isModelDownloaded(selectedProfile)) {
+            Toast.makeText(
+                this,
+                getString(R.string.toast_download_whisper_first),
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+
         val bridgeIntent = Intent(this, PermissionBridgeActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION)
             putExtra(
@@ -169,8 +195,115 @@ class MainActivity : ComponentActivity() {
                 PipelineConfig.EXTRA_OUTPUT_MODE,
                 preferencesRepository.outputMode.name
             )
+            putExtra(
+                PipelineConfig.EXTRA_WHISPER_PROFILE,
+                selectedProfile.id
+            )
         }
         startActivity(bridgeIntent)
+    }
+
+    private fun selectWhisperProfile(profile: WhisperModelProfile) {
+        preferencesRepository.whisperModelProfile = profile
+        uiState.update { state ->
+            state.copy(
+                selectedWhisperProfile = profile,
+                whisperDownloadState = if (state.whisperDownloadState is WhisperDownloadState.Error) {
+                    WhisperDownloadState.Idle
+                } else {
+                    state.whisperDownloadState
+                }
+            )
+        }
+    }
+
+    private fun downloadWhisperModel(profile: WhisperModelProfile) {
+        if (whisperDownloadJob?.isActive == true) return
+
+        preferencesRepository.whisperModelProfile = profile
+        uiState.update { state ->
+            state.copy(
+                selectedWhisperProfile = profile,
+                whisperDownloadState = WhisperDownloadState.Downloading(
+                    profile = profile,
+                    fraction = 0f,
+                    downloadedMb = 0,
+                    totalMb = profile.approxSizeMb,
+                    currentFileLabel = PipelineConfig.WHISPER_TOKENS_FILE_NAME
+                )
+            )
+        }
+
+        whisperDownloadJob = uiScope.launch {
+            try {
+                val result = whisperModelManager.downloadModel(profile) { progress ->
+                    val downloadedMb = (progress.downloadedBytes / BYTES_PER_MIB).toInt()
+                    val totalMb = (progress.totalBytes / BYTES_PER_MIB).toInt()
+                        .coerceAtLeast(profile.approxSizeMb)
+                    uiState.update { state ->
+                        state.copy(
+                            whisperDownloadState = WhisperDownloadState.Downloading(
+                                profile = profile,
+                                fraction = progress.fraction,
+                                downloadedMb = downloadedMb,
+                                totalMb = totalMb,
+                                currentFileLabel = progress.currentFileLabel
+                            )
+                        )
+                    }
+                }
+
+                result.fold(
+                    onSuccess = {
+                        uiState.update { state ->
+                            state.copy(
+                                downloadedWhisperProfiles = whisperModelManager.getDownloadedProfiles(),
+                                whisperDownloadState = WhisperDownloadState.Idle
+                            )
+                        }
+                    },
+                    onFailure = { error ->
+                        uiState.update { state ->
+                            state.copy(
+                                downloadedWhisperProfiles = whisperModelManager.getDownloadedProfiles(),
+                                whisperDownloadState = WhisperDownloadState.Error(
+                                    profile = profile,
+                                    message = error.localizedMessage
+                                        ?: getString(R.string.error_check_internet)
+                                )
+                            )
+                        }
+                    }
+                )
+            } catch (_: CancellationException) {
+                uiState.update { state ->
+                    state.copy(
+                        downloadedWhisperProfiles = whisperModelManager.getDownloadedProfiles(),
+                        whisperDownloadState = WhisperDownloadState.Idle
+                    )
+                }
+            }
+        }
+    }
+
+    private fun cancelWhisperDownload() {
+        whisperDownloadJob?.cancel()
+        whisperDownloadJob = null
+    }
+
+    private fun deleteWhisperModel(profile: WhisperModelProfile) {
+        if (whisperDownloadJob?.isActive == true) return
+        whisperModelManager.deleteModel(profile)
+        uiState.update { state ->
+            state.copy(
+                downloadedWhisperProfiles = whisperModelManager.getDownloadedProfiles()
+            )
+        }
+        Toast.makeText(
+            this,
+            getString(R.string.toast_whisper_deleted),
+            Toast.LENGTH_SHORT
+        ).show()
     }
 
     private fun selectSourceLanguage(language: SupportedLanguage) {
@@ -257,10 +390,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun refreshOnnxAssetsState() {
-        val missingAssets = ForegroundNotificationHelper.findMissingModelAssets(assets)
+    private fun refreshLocalModelsState() {
+        val missingBundled = ForegroundNotificationHelper.findMissingBundledAssets(assets)
+        val downloadedProfiles = whisperModelManager.getDownloadedProfiles()
         uiState.update { state ->
-            state.copy(missingOnnxAssets = missingAssets)
+            state.copy(
+                missingBundledAssets = missingBundled,
+                downloadedWhisperProfiles = downloadedProfiles
+            )
         }
     }
 
@@ -343,5 +480,9 @@ class MainActivity : ComponentActivity() {
             this,
             Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    companion object {
+        private const val BYTES_PER_MIB = 1024L * 1024L
     }
 }

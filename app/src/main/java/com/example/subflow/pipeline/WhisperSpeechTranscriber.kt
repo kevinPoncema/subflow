@@ -1,6 +1,5 @@
 package com.example.subflow.pipeline
 
-import android.content.res.AssetManager
 import android.util.Log
 import com.example.subflow.config.PipelineConfig
 import com.example.subflow.config.SupportedLanguage
@@ -12,13 +11,15 @@ import com.k2fsa.sherpa.onnx.OfflineWhisperModelConfig
 import java.util.concurrent.atomic.AtomicBoolean
 
 class WhisperSpeechTranscriber(
-    assetManager: AssetManager,
+    modelFiles: WhisperModelFiles,
     selectedLanguage: SupportedLanguage
 ) : SpeechTranscriber {
 
     private val isReleased = AtomicBoolean(false)
+
+    // assetManager = null indica a sherpa-onnx cargar directamente desde archivos locales (newFromFile / mmap).
     private val recognizer: OfflineRecognizer = OfflineRecognizer(
-        assetManager = assetManager,
+        assetManager = null,
         config = OfflineRecognizerConfig(
             featConfig = FeatureConfig(
                 sampleRate = PipelineConfig.SAMPLE_RATE_HZ,
@@ -26,12 +27,12 @@ class WhisperSpeechTranscriber(
             ),
             modelConfig = OfflineModelConfig(
                 whisper = OfflineWhisperModelConfig(
-                    encoder = PipelineConfig.WHISPER_ENCODER_PATH,
-                    decoder = PipelineConfig.WHISPER_DECODER_PATH,
+                    encoder = modelFiles.encoderFile.absolutePath,
+                    decoder = modelFiles.decoderFile.absolutePath,
                     language = selectedLanguage.whisperCode,
                     task = PipelineConfig.WHISPER_TASK_TRANSCRIBE
                 ),
-                tokens = PipelineConfig.WHISPER_TOKENS_PATH,
+                tokens = modelFiles.tokensFile.absolutePath,
                 numThreads = PipelineConfig.INFERENCE_THREADS,
                 debug = false,
                 provider = PipelineConfig.INFERENCE_PROVIDER
@@ -46,7 +47,7 @@ class WhisperSpeechTranscriber(
         return try {
             stream.acceptWaveform(samples, PipelineConfig.SAMPLE_RATE_HZ)
             recognizer.decode(stream)
-            recognizer.getResult(stream).text.trim()
+            sanitizeWhisperOutput(recognizer.getResult(stream).text)
         } finally {
             try {
                 stream.release()
@@ -65,7 +66,20 @@ class WhisperSpeechTranscriber(
         }
     }
 
+    private fun sanitizeWhisperOutput(rawText: String): String {
+        val cleaned = NON_SPEECH_ARTIFACT_REGEX.replace(rawText, " ")
+            .replace(WHITESPACE_REGEX, " ")
+            .trim()
+        if (cleaned.isEmpty() || cleaned.none { it.isLetterOrDigit() }) {
+            return ""
+        }
+        return cleaned
+    }
+
     companion object {
         private const val TAG = "WhisperSpeechTranscriber"
+        private val NON_SPEECH_ARTIFACT_REGEX =
+            Regex("""(\[[^]]*]|\([^)]*\)|♪+|♫+)""")
+        private val WHITESPACE_REGEX = Regex("""\s+""")
     }
 }

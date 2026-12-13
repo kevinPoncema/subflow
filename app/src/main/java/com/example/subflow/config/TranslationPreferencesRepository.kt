@@ -52,6 +52,19 @@ class TranslationPreferencesRepository(context: Context) {
             }
         }
 
+    var whisperModelProfile: WhisperModelProfile
+        get() = WhisperModelProfile.fromId(
+            prefs.getString(
+                PipelineConfig.PREF_KEY_WHISPER_PROFILE,
+                WhisperModelProfile.DEFAULT.id
+            )
+        )
+        set(value) {
+            prefs.edit {
+                putString(PipelineConfig.PREF_KEY_WHISPER_PROFILE, value.id)
+            }
+        }
+
     fun setLanguagePair(source: SupportedLanguage, target: SupportedLanguage) {
         prefs.edit {
             putString(PipelineConfig.PREF_KEY_SOURCE_LANGUAGE, source.mlKitCode)

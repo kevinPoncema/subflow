@@ -16,6 +16,7 @@ import com.example.subflow.config.OutputMode
 import com.example.subflow.config.PipelineConfig
 import com.example.subflow.config.SupportedLanguage
 import com.example.subflow.config.TranslationPreferencesRepository
+import com.example.subflow.config.WhisperModelProfile
 import com.example.subflow.pipeline.ForegroundNotificationHelper
 import com.example.subflow.pipeline.InternalAudioCapturer
 import com.example.subflow.pipeline.OfflineTextTranslator
@@ -23,6 +24,7 @@ import com.example.subflow.pipeline.TranslationOutputDispatcher
 import com.example.subflow.pipeline.TranslationPipelineOrchestrator
 import com.example.subflow.pipeline.VoiceActivitySegmenter
 import com.example.subflow.pipeline.VoiceSpeaker
+import com.example.subflow.pipeline.WhisperModelManager
 import com.example.subflow.pipeline.WhisperSpeechTranscriber
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -41,6 +43,7 @@ class TranslationForegroundService : Service() {
 
     private lateinit var preferencesRepository: TranslationPreferencesRepository
     private lateinit var notificationHelper: ForegroundNotificationHelper
+    private lateinit var whisperModelManager: WhisperModelManager
 
     @Volatile
     private var orchestrator: TranslationPipelineOrchestrator? = null
@@ -52,6 +55,7 @@ class TranslationForegroundService : Service() {
         super.onCreate()
         preferencesRepository = TranslationPreferencesRepository(this)
         notificationHelper = ForegroundNotificationHelper(this)
+        whisperModelManager = WhisperModelManager(this)
         notificationHelper.ensureChannelCreated()
     }
 
@@ -151,6 +155,7 @@ class TranslationForegroundService : Service() {
         val sourceLanguage = resolveSourceLanguage(intent)
         val targetLanguage = resolveTargetLanguage(intent)
         val outputMode = resolveOutputMode(intent)
+        val whisperProfile = resolveWhisperProfile(intent)
 
         TranslationState.setRunning(
             this,
@@ -158,9 +163,15 @@ class TranslationForegroundService : Service() {
             message = getString(R.string.service_detail_starting)
         )
 
-        val missingAssets = ForegroundNotificationHelper.findMissingModelAssets(assets)
-        if (missingAssets.isNotEmpty()) {
-            handleMissingModelAssets(missingAssets, outputMode)
+        val missingBundledAssets = ForegroundNotificationHelper.findMissingBundledAssets(assets)
+        if (missingBundledAssets.isNotEmpty()) {
+            handleMissingBundledAssets(missingBundledAssets, outputMode)
+            return
+        }
+
+        val modelFiles = whisperModelManager.getModelFiles(whisperProfile)
+        if (!modelFiles.existsAndNonEmpty()) {
+            handleWhisperModelNotDownloaded(whisperProfile, outputMode)
             return
         }
 
@@ -185,9 +196,10 @@ class TranslationForegroundService : Service() {
 
         pendingProjection = mediaProjection
 
-        // Inicializar los modelos ONNX (~360 MB) en Dispatchers.IO para no bloquear el hilo principal (evita ANR).
+        // Inicializar Silero VAD y el modelo Whisper seleccionado en Dispatchers.IO para no bloquear el hilo principal.
         val overlayManager = SubtitleOverlayManager(this)
         val voiceSpeaker = VoiceSpeaker(this, initialLanguage = targetLanguage)
+        val ttsEngineUids = VoiceSpeaker.resolveInstalledTtsEngineUids(this)
         val outputDispatcher = TranslationOutputDispatcher(
             subtitleOverlayManager = overlayManager,
             voiceSpeaker = voiceSpeaker,
@@ -199,6 +211,8 @@ class TranslationForegroundService : Service() {
         startupJob = serviceScope.launch(Dispatchers.IO) {
             val audioCapturer = InternalAudioCapturer(
                 mediaProjection = mediaProjection,
+                excludedUids = ttsEngineUids,
+                isDuckingActive = { voiceSpeaker.isSpeaking },
                 onProjectionStopped = { stopSelf() }
             )
             pendingProjection = null
@@ -213,7 +227,7 @@ class TranslationForegroundService : Service() {
                 }
 
                 transcriber = WhisperSpeechTranscriber(
-                    assetManager = assets,
+                    modelFiles = modelFiles,
                     selectedLanguage = sourceLanguage
                 )
                 if (!isActive || isDestroyed.get()) {
@@ -270,12 +284,9 @@ class TranslationForegroundService : Service() {
         }
     }
 
-    private fun handleMissingModelAssets(missingAssets: List<String>, outputMode: OutputMode) {
+    private fun handleMissingBundledAssets(missingAssets: List<String>, outputMode: OutputMode) {
         val missingJoined = missingAssets.joinToString(", ")
-        Log.e(
-            TAG,
-            "Modelos ONNX faltantes en app/src/main/assets/: $missingJoined"
-        )
+        Log.e(TAG, "Falta el asset empaquetado en app/src/main/assets/: $missingJoined")
         notificationHelper.notifyMissingAssets(missingAssets)
         TranslationState.updateStatusMessage(getString(R.string.service_detail_missing_models))
 
@@ -286,6 +297,37 @@ class TranslationForegroundService : Service() {
             overlay.updateSubtitle(
                 translatedText = getString(R.string.subtitle_models_missing),
                 originalText = getString(R.string.subtitle_missing_detail_format, missingJoined)
+            )
+        }
+    }
+
+    private fun handleWhisperModelNotDownloaded(
+        profile: WhisperModelProfile,
+        outputMode: OutputMode
+    ) {
+        val profileTitle = getString(
+            when (profile) {
+                WhisperModelProfile.LOW_LATENCY -> R.string.whisper_profile_low_latency_title
+                WhisperModelProfile.BALANCED -> R.string.whisper_profile_balanced_title
+                WhisperModelProfile.HIGH_ACCURACY -> R.string.whisper_profile_high_accuracy_title
+            }
+        )
+        Log.w(TAG, "Modelo Whisper no descargado para el perfil ${profile.id}.")
+        notificationHelper.notifyWhisperModelNotDownloaded(profileTitle)
+        TranslationState.updateStatusMessage(
+            getString(R.string.service_detail_whisper_not_downloaded_format, profileTitle)
+        )
+
+        if (outputMode.includesSubtitles) {
+            val overlay = statusOverlay ?: SubtitleOverlayManager(this).also {
+                statusOverlay = it
+            }
+            overlay.updateSubtitle(
+                translatedText = getString(R.string.subtitle_whisper_not_downloaded),
+                originalText = getString(
+                    R.string.notification_text_whisper_not_downloaded_format,
+                    profileTitle
+                )
             )
         }
     }
@@ -331,6 +373,15 @@ class TranslationForegroundService : Service() {
             OutputMode.fromName(extraMode)
         } else {
             preferencesRepository.outputMode
+        }
+    }
+
+    private fun resolveWhisperProfile(intent: Intent?): WhisperModelProfile {
+        val extraProfile = intent?.getStringExtra(PipelineConfig.EXTRA_WHISPER_PROFILE)
+        return if (!extraProfile.isNullOrBlank()) {
+            WhisperModelProfile.fromId(extraProfile)
+        } else {
+            preferencesRepository.whisperModelProfile
         }
     }
 

@@ -60,6 +60,10 @@ class TranslationTileService : TileService() {
                     PipelineConfig.EXTRA_OUTPUT_MODE,
                     preferencesRepository.outputMode.name
                 )
+                putExtra(
+                    PipelineConfig.EXTRA_WHISPER_PROFILE,
+                    preferencesRepository.whisperModelProfile.id
+                )
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 val pendingIntent = PendingIntent.getActivity(

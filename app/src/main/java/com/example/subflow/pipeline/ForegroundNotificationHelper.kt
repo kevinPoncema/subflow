@@ -83,6 +83,16 @@ class ForegroundNotificationHelper(context: Context) {
         )
     }
 
+    fun notifyWhisperModelNotDownloaded(profileLabel: String) {
+        updateNotification(
+            title = appContext.getString(R.string.notification_title_whisper_not_downloaded),
+            contentText = appContext.getString(
+                R.string.notification_text_whisper_not_downloaded_format,
+                profileLabel
+            )
+        )
+    }
+
     fun notifyEngineError(reason: String) {
         updateNotification(
             title = appContext.getString(R.string.notification_title_models_missing),
@@ -98,8 +108,8 @@ class ForegroundNotificationHelper(context: Context) {
     }
 
     companion object {
-        fun findMissingModelAssets(assetManager: AssetManager): List<String> {
-            return PipelineConfig.REQUIRED_ASSET_PATHS.filterNot { assetPath ->
+        fun findMissingBundledAssets(assetManager: AssetManager): List<String> {
+            return PipelineConfig.REQUIRED_BUNDLED_ASSET_PATHS.filterNot { assetPath ->
                 try {
                     assetManager.open(assetPath).use { true }
                 } catch (_: IOException) {

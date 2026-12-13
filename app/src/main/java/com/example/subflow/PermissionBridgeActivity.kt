@@ -30,6 +30,8 @@ class PermissionBridgeActivity : ComponentActivity() {
                 ?: preferencesRepository.targetLanguage.mlKitCode
             val outputMode = intent?.getStringExtra(PipelineConfig.EXTRA_OUTPUT_MODE)
                 ?: preferencesRepository.outputMode.name
+            val whisperProfile = intent?.getStringExtra(PipelineConfig.EXTRA_WHISPER_PROFILE)
+                ?: preferencesRepository.whisperModelProfile.id
 
             val serviceIntent = Intent(this, TranslationForegroundService::class.java).apply {
                 action = PipelineConfig.ACTION_START
@@ -38,6 +40,7 @@ class PermissionBridgeActivity : ComponentActivity() {
                 putExtra(PipelineConfig.EXTRA_SOURCE_LANG, sourceLang)
                 putExtra(PipelineConfig.EXTRA_TARGET_LANG, targetLang)
                 putExtra(PipelineConfig.EXTRA_OUTPUT_MODE, outputMode)
+                putExtra(PipelineConfig.EXTRA_WHISPER_PROFILE, whisperProfile)
             }
             ContextCompat.startForegroundService(this, serviceIntent)
         } else {

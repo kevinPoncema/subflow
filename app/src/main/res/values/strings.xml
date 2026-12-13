@@ -10,10 +10,29 @@
     <string name="notification_channel_description">Notificación persistente durante la captura y traducción de audio interno.</string>
     <string name="notification_title_running">SubFlow activo</string>
     <string name="notification_text_running">Capturando y traduciendo audio interno en tiempo real…</string>
-    <string name="notification_title_models_missing">Modelos ONNX no encontrados</string>
+    <string name="notification_title_models_missing">Falta modelo VAD base</string>
     <string name="notification_text_missing_assets_format">Faltan archivos en assets/: %1$s</string>
+    <string name="notification_title_whisper_not_downloaded">Modelo Whisper no descargado</string>
+    <string name="notification_text_whisper_not_downloaded_format">Abre SubFlow y descarga primero el modelo «%1$s».</string>
     <string name="notification_text_engine_error_format">Error en motor Whisper/VAD: %1$s</string>
     <string name="notification_action_stop">Detener</string>
+
+    <string name="section_whisper_model">Modelo de voz (Whisper Offline)</string>
+    <string name="whisper_profile_low_latency_title">Baja latencia (Whisper Tiny)</string>
+    <string name="whisper_profile_low_latency_desc">Respuesta ultrarrápida y menor consumo · ~%1$d MB</string>
+    <string name="whisper_profile_balanced_title">Equilibrado (Whisper Base)</string>
+    <string name="whisper_profile_balanced_desc">Gran balance entre rapidez y precisión · ~%1$d MB</string>
+    <string name="whisper_profile_high_accuracy_title">Alta precisión (Whisper Small)</string>
+    <string name="whisper_profile_high_accuracy_desc">Máxima precisión multilingüe · ~%1$d MB</string>
+    <string name="whisper_status_downloaded">Descargado</string>
+    <string name="whisper_status_not_downloaded">Pendiente</string>
+    <string name="whisper_downloading_format">Descargando %1$s… %2$d%% (%3$d / %4$d MB)</string>
+    <string name="whisper_download_error_format">Error al descargar Whisper: %1$s</string>
+    <string name="action_download_whisper_format">Descargar modelo (~%1$d MB)</string>
+    <string name="action_cancel_download">Cancelar</string>
+    <string name="action_delete_whisper_model">Eliminar modelo descargado</string>
+    <string name="hero_whisper_ready_format">Modelo listo: %1$s</string>
+    <string name="hero_whisper_pending_format">Descarga el modelo «%1$s» abajo para iniciar</string>
 
     <string name="section_permissions">Permisos requeridos</string>
     <string name="permission_audio_title">Audio interno (Micrófono)</string>
@@ -61,17 +80,19 @@
     <string name="action_start_translation">Iniciar traducción ahora</string>
     <string name="action_stop_translation">Detener traducción</string>
 
-    <string name="onnx_models_ready">Modelos Whisper y VAD listos en assets/</string>
-    <string name="onnx_models_missing_format">Modelos ONNX pendientes en assets/: %1$s</string>
+    <string name="onnx_models_missing_format">Falta el archivo base en assets/: %1$s</string>
     <string name="quick_tile_hint">Consejo: añade el mosaico «SubFlow Traductor» a tus Ajustes Rápidos para iniciar o detener la traducción desde cualquier app.</string>
 
     <string name="toast_audio_permission_required">El permiso de audio es obligatorio para capturar el sonido interno.</string>
     <string name="toast_overlay_permission_recommended">Concede el permiso de superposición para ver los subtítulos flotantes.</string>
     <string name="toast_grant_audio_first">Concede primero el permiso de audio en SubFlow.</string>
+    <string name="toast_download_whisper_first">Descarga primero el modelo de Whisper seleccionado antes de iniciar.</string>
+    <string name="toast_whisper_deleted">Modelo Whisper eliminado para liberar espacio.</string>
 
     <string name="subtitle_listening">Escuchando audio interno…</string>
     <string name="subtitle_loading_models">Cargando modelos Whisper en memoria…</string>
-    <string name="subtitle_models_missing">Faltan modelos ONNX en assets/ (silero_vad.onnx y stt/)</string>
+    <string name="subtitle_models_missing">Falta silero_vad.onnx en assets/</string>
+    <string name="subtitle_whisper_not_downloaded">Modelo Whisper pendiente de descarga</string>
     <string name="subtitle_missing_detail_format">Faltan: %1$s</string>
     <string name="subtitle_engine_error">Error al inicializar Whisper o Silero VAD</string>
     <string name="service_detail_starting">Iniciando captura…</string>
@@ -79,7 +100,8 @@
     <string name="service_detail_missing_projection">Permiso de captura no recibido</string>
     <string name="service_detail_missing_audio_permission">Falta permiso de audio</string>
     <string name="service_detail_projection_error">Error al iniciar MediaProjection</string>
-    <string name="service_detail_missing_models">Faltan modelos ONNX en assets/</string>
+    <string name="service_detail_missing_models">Falta silero_vad.onnx en assets/</string>
+    <string name="service_detail_whisper_not_downloaded_format">Descarga «%1$s» en SubFlow</string>
     <string name="service_detail_engine_error">Error en motor ONNX</string>
     <string name="error_unknown">error desconocido</string>
     <string name="error_check_internet">revisa tu conexión a Internet</string>
