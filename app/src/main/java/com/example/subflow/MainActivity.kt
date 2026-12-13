@@ -406,37 +406,47 @@ class MainActivity : ComponentActivity() {
 
         val sourceLanguage = preferencesRepository.sourceLanguage
         val targetLanguage = preferencesRepository.targetLanguage
-        RemoteModelManager.getInstance()
-            .getDownloadedModels(TranslateRemoteModel::class.java)
-            .addOnSuccessListener { downloadedModels ->
-                val downloadedCodes = downloadedModels.mapTo(mutableSetOf()) { it.language }
-                val ready = sourceLanguage.mlKitCode in downloadedCodes &&
-                    targetLanguage.mlKitCode in downloadedCodes
-                uiState.update { state ->
-                    if (state.sourceLanguage == sourceLanguage &&
-                        state.targetLanguage == targetLanguage
-                    ) {
-                        state.copy(
-                            modelStatus = if (ready) {
-                                TranslationModelStatus.Ready
-                            } else {
-                                TranslationModelStatus.Pending
-                            }
-                        )
-                    } else {
-                        state
+        try {
+            RemoteModelManager.getInstance()
+                .getDownloadedModels(TranslateRemoteModel::class.java)
+                .addOnSuccessListener { downloadedModels ->
+                    val downloadedCodes = downloadedModels.mapTo(mutableSetOf()) { it.language }
+                    val ready = sourceLanguage.mlKitCode in downloadedCodes &&
+                        targetLanguage.mlKitCode in downloadedCodes
+                    uiState.update { state ->
+                        if (state.sourceLanguage == sourceLanguage &&
+                            state.targetLanguage == targetLanguage
+                        ) {
+                            state.copy(
+                                modelStatus = if (ready) {
+                                    TranslationModelStatus.Ready
+                                } else {
+                                    TranslationModelStatus.Pending
+                                }
+                            )
+                        } else {
+                            state
+                        }
                     }
                 }
-            }
-            .addOnFailureListener { error ->
-                uiState.update { state ->
-                    state.copy(
-                        modelStatus = TranslationModelStatus.Error(
-                            error.localizedMessage ?: getString(R.string.error_unknown)
+                .addOnFailureListener { error ->
+                    uiState.update { state ->
+                        state.copy(
+                            modelStatus = TranslationModelStatus.Error(
+                                error.localizedMessage ?: getString(R.string.error_unknown)
+                            )
                         )
-                    )
+                    }
                 }
+        } catch (e: Exception) {
+            uiState.update { state ->
+                state.copy(
+                    modelStatus = TranslationModelStatus.Error(
+                        e.localizedMessage ?: getString(R.string.error_unknown)
+                    )
+                )
             }
+        }
     }
 
     private fun downloadSelectedOfflineModel() {
